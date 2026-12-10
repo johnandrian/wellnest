@@ -323,7 +323,9 @@ export default defineSchema({
     location: v.optional(v.string()),
     prep: v.optional(v.string()), // questions and things to bring
     notes: v.optional(v.string()), // what was said, written afterwards
-    questions: v.optional(v.array(v.string())), // suggested questions to ask, from what changed (convex/visits.ts)
+    questions: v.optional(v.array(v.string())), // questions to ask, suggested from what changed (convex/questions.ts) or the user's own
+    mine: v.optional(v.array(v.string())), // which of `questions` the user wrote, kept when new ones are suggested
+    answers: v.optional(v.array(v.string())), // after the visit: what was said to each of `questions`, by position
     checked: v.optional(v.array(v.string())), // ticked items of the appointment prep checklist (src/VisitPrep.tsx)
     status: v.union(v.literal("upcoming"), v.literal("done"), v.literal("cancelled")),
     remindJobId: v.optional(v.id("_scheduled_functions")),

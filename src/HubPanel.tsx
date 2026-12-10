@@ -160,6 +160,7 @@ export function HubPanel({
             <VisitsPanel
               s={s}
               openPrep={tab === "prep"}
+              onOpen={onTab}
               onPrepare={(visit) => {
                 setSummaryFor(visit);
                 onTab("visit");

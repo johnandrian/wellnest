@@ -6,15 +6,17 @@ import { useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useAction, useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { Tap } from "./Tap";
 import { Icon } from "./Icon";
-import { QuestionList } from "./QuestionList";
+import { AddQuestion, QuestionList } from "./QuestionList";
 import { Enter, SwapIcon } from "./Motion";
 import { colors, radius, tint, TOUCH, ui, themed } from "./theme";
 import type { Strings } from "./i18n";
-import { errorText } from "./feedback";
+import { errorText, showToast } from "./feedback";
+import { formatDate } from "./format";
 
 // Which condition extras go with which focus picked in account setup (src/Onboarding.tsx).
 const EXTRA_FOR = ["pain", "asthma", "seizures"] as const;
@@ -27,10 +29,12 @@ export function checklistItems(s: Strings, extras: number[]) {
   ];
 }
 
-export function Checklist({ s, extras, checked, onToggle }: { s: Strings; extras: number[]; checked: string[]; onToggle: (id: string, on: boolean) => void }) {
+// `auto`: items already done by what's in the app (item id -> why), shown ticked with the reason under them.
+export function Checklist({ s, extras, checked, onToggle, auto = {} }: { s: Strings; extras: number[]; checked: string[]; onToggle: (id: string, on: boolean) => void; auto?: Record<string, string> }) {
   const sections = checklistItems(s, extras);
   const total = sections.reduce((n, sec) => n + sec.items.length, 0);
-  const done = sections.reduce((n, sec) => n + sec.items.filter((it) => checked.includes(it.id)).length, 0);
+  const isOn = (id: string) => checked.includes(id) || id in auto;
+  const done = sections.reduce((n, sec) => n + sec.items.filter((it) => isOn(it.id)).length, 0);
   return (
     <View style={styles.list}>
       <View style={styles.progressRow}>
@@ -45,13 +49,17 @@ export function Checklist({ s, extras, checked, onToggle }: { s: Strings; extras
             {sec.title}
           </Text>
           {sec.items.map((it) => {
-            const on = checked.includes(it.id);
+            const on = isOn(it.id);
+            const why = auto[it.id];
             return (
-              <Tap key={it.id} style={styles.item} onPress={() => onToggle(it.id, !on)} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
+              <Tap key={it.id} style={styles.item} disabled={!!why} onPress={() => onToggle(it.id, !on)} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: !!why }}>
                 <SwapIcon id={on ? "on" : "off"}>
                   <Ionicons name={on ? "checkbox" : "square-outline"} size={22} color={on ? colors.primary : colors.muted} />
                 </SwapIcon>
-                <Text style={[styles.itemText, on && styles.itemDone]}>{it.text}</Text>
+                <View style={styles.flex}>
+                  <Text style={[styles.itemText, on && styles.itemDone]}>{it.text}</Text>
+                  {!!why && <Text style={styles.why}>{why}</Text>}
+                </View>
               </Tap>
             );
           })}
@@ -74,6 +82,8 @@ export function VisitPrep({ s, onAdd }: { s: Strings; onAdd: () => void }) {
   });
   const suggest = useAction(api.questions.suggest);
   const [picked, setPicked] = useState<string | null>(null);
+  const pickedId = ((visits?.upcoming ?? []).filter((v) => v.source === "visit").find((v) => v._id === picked) ?? (visits?.upcoming ?? []).find((v) => v.source === "visit"))?._id;
+  const since = useQuery(api.questions.since, pickedId ? { id: pickedId as Id<"visits">, now } : "skip");
   // Ticks while there's no appointment to keep them on.
   const [loose, setLoose] = useState<string[]>([]);
   const [suggesting, setSuggesting] = useState(false);
@@ -127,16 +137,17 @@ export function VisitPrep({ s, onAdd }: { s: Strings; onAdd: () => void }) {
             <Text style={styles.small}>{new Date(visit.startsAt).toLocaleString(s.locale, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}</Text>
             <Text style={[styles.sectionTitle, styles.gapTop]}>{s.guideQuestions}</Text>
             {visit.questions?.length ? (
-              <QuestionList id={id!} questions={visit.questions} s={s} run={(fn) => void run(fn)} />
+              <QuestionList id={id!} questions={visit.questions} mine={visit.mine} s={s} run={(fn) => void run(fn)} />
             ) : (
               <Text style={styles.small}>{s.guideQuestionsEmpty}</Text>
             )}
+            <AddQuestion id={id!} s={s} run={run} />
             <Tap
               style={styles.action}
               disabled={suggesting}
               onPress={() => {
                 setSuggesting(true);
-                void run(() => suggest({ id: id! })).finally(() => setSuggesting(false));
+                void run(() => suggest({ id: id! }).then((r) => showToast(r.changed ? s.visitQuestionsUpdated : s.visitNoNewQuestions))).finally(() => setSuggesting(false));
               }}
               accessibilityRole="button"
               accessibilityState={{ busy: suggesting }}
@@ -147,7 +158,8 @@ export function VisitPrep({ s, onAdd }: { s: Strings; onAdd: () => void }) {
               <Text style={styles.link}>{visit.questions?.length ? s.visitNewQuestions : s.visitSuggestQuestions}</Text>
             </Tap>
           </Enter>
-          <Checklist s={s} extras={extras} checked={visit.checked} onToggle={(item, on) => void run(() => setChecked({ id: id!, item, on }))} />
+          {since && <SinceCard since={since} s={s} />}
+          <Checklist s={s} extras={extras} checked={visit.checked} auto={autoTicks(since, visit.questions?.length ?? 0, s)} onToggle={(item, on) => void run(() => setChecked({ id: id!, item, on }))} />
         </>
       ) : (
         <>
@@ -162,6 +174,57 @@ export function VisitPrep({ s, onAdd }: { s: Strings; onAdd: () => void }) {
         </>
       )}
       {error && <Text style={styles.error}>{error}</Text>}
+    </View>
+  );
+}
+
+type Since = NonNullable<FunctionReturnType<typeof api.questions.since>>;
+
+// Checklist items the app can vouch for: the log kept up this week, the top three questions written, and a summary
+// made for this visit.
+function autoTicks(since: Since | null | undefined, questions: number, s: Strings): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (since && since.logged >= 5) out["s0.0"] = s.prepLogged.replace("{n}", String(since.logged));
+  if (questions >= 3) out["s1.0"] = s.prepQuestionsDone.replace("{n}", String(questions));
+  if (since?.summary) out["s1.1"] = s.prepSummaryReady;
+  return out;
+}
+
+// What changed since the last visit, from the logs: medicine changes, how each medicine has been taken, days logged,
+// and the strongest pattern. Ready to read out or to check against the questions.
+function SinceCard({ since, s }: { since: Since; s: Strings }) {
+  return (
+    <Enter style={styles.card} from={8}>
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        {since.last && since.sinceLast ? s.prepSinceLast.replace("{date}", formatDate(since.last.startsAt, s)) : s.prepSinceDays.replace("{date}", formatDate(since.from, s))}
+      </Text>
+      <Fact icon="calendar-outline" text={s.prepLogged.replace("{n}", String(since.logged))} />
+      {since.changes.length ? (
+        since.changes.map((c) => <Fact key={`${c.name}-${c.date}-${c.kind}`} icon="swap-horizontal" text={(c.kind === "started" ? s.prepStarted : s.prepDoseChanged).replace("{name}", c.name).replace("{date}", formatDate(c.date, s))} />)
+      ) : (
+        <Fact icon="swap-horizontal" text={s.prepNoChanges} />
+      )}
+      {since.use.map((u) => (
+        <Fact
+          key={u.name}
+          icon="medkit-outline"
+          text={`${u.name}: ${
+            u.kind === "scheduled"
+              ? s.useRate.replace("{a}", String(u.taken)).replace("{b}", String(u.due)).replace("{d}", String(u.of))
+              : s.useAsNeeded.replace("{n}", String(u.doses)).replace("{d}", String(u.days)).replace("{of}", String(u.of))
+          }`}
+        />
+      ))}
+      {since.pattern && <Fact icon="analytics-outline" text={since.pattern} />}
+    </Enter>
+  );
+}
+
+function Fact({ icon, text }: { icon: keyof typeof Ionicons.glyphMap; text: string }) {
+  return (
+    <View style={styles.fact}>
+      <Ionicons name={icon} size={16} color={colors.primary} style={styles.factIcon} />
+      <Text style={styles.factText}>{text}</Text>
     </View>
   );
 }
@@ -194,4 +257,9 @@ const styles = themed(() => ({
   itemText: { flex: 1, fontSize: 15, lineHeight: 21, color: colors.text },
   itemDone: { color: colors.muted, textDecorationLine: "line-through" },
   error: { color: colors.danger, fontSize: 14 },
+  flex: { flex: 1 },
+  why: { fontSize: 13, color: colors.primary, marginTop: 1 },
+  fact: { flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 2 },
+  factIcon: { marginTop: 2 },
+  factText: { flex: 1, fontSize: 15, lineHeight: 21, color: colors.text },
 }));
