@@ -49,4 +49,15 @@ describe("pain in the check-in", () => {
     const today = await t.run((ctx) => ctx.db.query("trackerEntries").filter((q) => q.eq(q.field("date"), TODAY)).collect());
     expect(today).toHaveLength(1);
   });
+
+  test("a phone a day ahead of the saved time zone still changes one entry, not one per tap", async () => {
+    const t = setup();
+    const { as, userId } = await user(t);
+    await t.run((ctx) => ctx.db.patch(userId, { focus: ["pain"] }));
+    await as.mutation(api.trackers.logCheckinPain, { date: "2026-11-03", severity: 4 });
+    await as.mutation(api.trackers.logCheckinPain, { date: "2026-11-03", severity: 6 });
+    const rows = await t.run((ctx) => ctx.db.query("trackerEntries").collect());
+    expect(rows.map((e) => [e.date, e.pain?.severity])).toEqual([[TODAY, 6]]);
+    expect((await as.query(api.trackers.checkinPain, { date: "2026-11-03" }))!.severity).toBe(6);
+  });
 });

@@ -166,7 +166,9 @@ function PainRow({ s, date }: { s: Strings; date: string }) {
           return (
             <Tap
               key={n}
-              style={[styles.painNum, { borderColor: tone }, on && { backgroundColor: tone }]}
+              style={[styles.painNum, { borderColor: tone }, on && { backgroundColor: tone + "40", borderWidth: 2.5 }]}
+              // Side by side the circles are close, so the extra tap area only goes up and down.
+              hitSlop={{ top: 8, bottom: 8, left: 1, right: 1 }}
               onPress={() => void log({ date, severity: n })}
               accessibilityRole="radio"
               accessibilityState={{ selected: on }}
@@ -302,11 +304,12 @@ const styles = themed(() => ({
   // The picked face is filled and bigger (./Face.tsx), so no ring around it.
   faceOn: {},
   painRow: { gap: 6, marginTop: 4 },
-  // One line at any width: the circles shrink to fit (down to the tap area's 44pt with hitSlop from Tap).
+  // One line at any width: the circles shrink to fit, with extra tap area above and below.
   painScale: { flexDirection: "row", gap: 3 },
   painNum: { flex: 1, maxWidth: 32, aspectRatio: 1, borderRadius: 16, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
   painText: { fontSize: 12, fontWeight: "600", color: colors.text },
-  painTextOn: { color: colors.onPrimary },
+  // The picked number on a light tint of its color, in the text color, so it reads in light and dark mode.
+  painTextOn: { fontWeight: "800" },
   same: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 36, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.primarySoft },
   sameText: { color: colors.primary, fontSize: 13, fontWeight: "600", flexShrink: 1 },
   // "Not today": small words, but a full-size tap area.

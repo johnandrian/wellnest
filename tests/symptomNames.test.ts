@@ -29,15 +29,25 @@ describe("same symptom, same name", () => {
     expect(normalizeSymptom("Headaches")).toBe("headache");
   });
 
-  test("older entries are renamed once", async () => {
+  test("older entries are renamed once, two on the same day become one, and journal notes follow", async () => {
     const t = setup();
     const { userId } = await createAppUser(t);
     await t.run(async (ctx) => {
-      for (const symptom of ["tiredness", "fatigue", "headache"]) await ctx.db.insert("symptomEntries", { userId, date: TODAY, symptom, source: "manual" });
+      await ctx.db.insert("symptomEntries", { userId, date: TODAY, symptom: "tiredness", severity: 7, note: "all day", source: "manual" });
+      await ctx.db.insert("symptomEntries", { userId, date: TODAY, symptom: "fatigue", severity: 3, source: "manual" });
+      await ctx.db.insert("symptomEntries", { userId, date: TODAY, symptom: "headache", source: "manual" });
+      await ctx.db.insert("symptomEntries", { userId, date: "2026-10-01", symptom: "tiredness", severity: 4, source: "manual" });
+      await ctx.db.insert("journalNotes", { userId, date: TODAY, at: 1, text: "Wiped out", logged: [{ symptom: "tiredness", severity: 7 }] });
     });
     await t.mutation(internal.journal.mergeSymptomNames, {});
     await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(1));
-    const names = (await t.run((ctx) => ctx.db.query("symptomEntries").collect())).map((e) => e.symptom);
-    expect(names).toEqual(["fatigue", "fatigue", "headache"]);
+    const rows = await t.run((ctx) => ctx.db.query("symptomEntries").collect());
+    expect(rows.map((e) => [e.date, e.symptom, e.severity, e.note])).toEqual([
+      [TODAY, "fatigue", 7, "all day"],
+      [TODAY, "headache", undefined, undefined],
+      ["2026-10-01", "fatigue", 4, undefined],
+    ]);
+    const [note] = await t.run((ctx) => ctx.db.query("journalNotes").collect());
+    expect(note.logged).toEqual([{ symptom: "fatigue", severity: 7 }]);
   });
 });
