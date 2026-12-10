@@ -11,10 +11,32 @@ export type Entry = { date: string; symptom: string; severity?: number; note?: s
 
 export const MAX_PER_DAY = 20;
 
-// "Headaches " -> "headache": lower case, trimmed, simple plural dropped, so entries group by symptom.
+// Words for the same symptom, so they group as one: "tiredness" and "fatigue" were two lines on every chart.
+// In each app language, the name the Journal's common list uses wins.
+const SAME_AS: Record<string, string> = {
+  tiredness: "fatigue",
+  tired: "fatigue",
+  exhaustion: "fatigue",
+  exhausted: "fatigue",
+  stomachache: "stomach ache",
+  "tummy ache": "stomach ache",
+  "belly ache": "stomach ache",
+  "stomach pain": "stomach ache",
+  fatiga: "cansancio",
+  agotamiento: "cansancio",
+  "κόπωση": "κούραση",
+  "εξάντληση": "κούραση",
+  "疲倦": "疲劳",
+  "疲惫": "疲劳",
+  "乏力": "疲劳",
+};
+
+// "Headaches " -> "headache": lower case, trimmed, simple plural dropped, and the same word for the same symptom, so
+// entries group by symptom.
 export function normalizeSymptom(s: string): string {
   const clean = s.toLowerCase().replace(/[^\p{L}\p{N}\s'-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-  return clean.length > 4 && /[^s]s$/.test(clean) && !/(ness|sis|us)$/.test(clean) ? clean.slice(0, -1) : clean;
+  const single = clean.length > 4 && /[^s]s$/.test(clean) && !/(ness|sis|us)$/.test(clean) ? clean.slice(0, -1) : clean;
+  return SAME_AS[single] ?? single;
 }
 
 export function clampSeverity(n: unknown): number | undefined {

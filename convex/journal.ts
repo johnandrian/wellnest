@@ -335,3 +335,18 @@ export const logFromNote = internalMutation({
     await ctx.db.patch(id, { logged });
   },
 });
+
+// One-time cleanup after a word was added to normalizeSymptom's same-symptom list: renames older entries so they group
+// with the new ones. Run once after deploying: `npx convex run journal:mergeSymptomNames`. Safe to run again.
+export const mergeSymptomNames = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("symptomEntries").paginate({ numItems: 200, cursor: cursor ?? null });
+    for (const row of page.page) {
+      const name = normalizeSymptom(row.symptom);
+      if (name !== row.symptom) await ctx.db.patch(row._id, { symptom: name });
+    }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.journal.mergeSymptomNames, { cursor: page.continueCursor });
+    return null;
+  },
+});

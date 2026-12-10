@@ -550,7 +550,7 @@ const STRINGS = {
     journalRecent: "Recent entries",
     logWhat: "What's bothering you?",
     logOther: "Something else",
-    logCommon: ["Headache", "Tiredness", "Nausea", "Dizziness", "Back pain", "Stomach ache", "Joint pain", "Cough"],
+    logCommon: ["Headache", "Fatigue", "Nausea", "Dizziness", "Back pain", "Stomach ache", "Joint pain", "Cough"],
     logHowBad: "How bad is it?",
     logLevels: ["None", "Mild", "Moderate", "Severe", "Worst"],
     logOutOf: "{n} out of 10",
