@@ -115,7 +115,10 @@ export function DashboardView(p: {
   const wider = cols >= 3;
   const m = data.meds;
   const [allPatterns, setAllPatterns] = useState(false);
-  const watching = !!insights && (!!insights.patterns.length || !!insights.weather || !!insights.tomorrow.length);
+  const watching = !!insights && (!!insights.patterns.length || !!insights.medEffects.length || !!insights.weather || !!insights.tomorrow.length);
+  // Patterns tomorrow's heads-up doesn't already name.
+  const patterns = insights ? (insights.tomorrow.length ? insights.fresh : insights.patterns) : [];
+  const more = !!insights && (patterns.length > 1 || insights.tomorrow.length > 1 || insights.medEffects.length > 1);
   // Each tile's width in columns, laid out so every row is full and no card runs the whole width of a wide screen.
   const span = (n: number) => {
     const k = Math.min(n, cols);
@@ -184,6 +187,19 @@ export function DashboardView(p: {
 
         {watching && (
           <Tile style={span(cols === 2 ? 2 : 1)} icon="insights" tint="journal" title={s.homeWatching} open={s.journalTabTrends} onOpen={() => onOpen("journal")}>
+            {!!insights.medEffects.length && (
+              <View style={styles.insightRow}>
+                <Icon name="medications" size={18} color={colors.primary} />
+                <View style={styles.flex}>
+                  <Text style={styles.insightLabel}>{s.homeMedChange}</Text>
+                  {(allPatterns ? insights.medEffects : insights.medEffects.slice(0, 1)).map((line) => (
+                    <Text key={line} style={styles.insightText}>
+                      {line}
+                    </Text>
+                  ))}
+                </View>
+              </View>
+            )}
             {!!insights.tomorrow.length && (
               <View style={styles.insightRow}>
                 <Icon name="forecast" size={18} color={colors.warningText} />
@@ -197,19 +213,19 @@ export function DashboardView(p: {
                 </View>
               </View>
             )}
-            {!!insights.patterns.length && (
+            {(!!patterns.length || more) && (
               <View style={styles.insightRow}>
                 <Icon name="insights" size={18} color={colors.primary} />
                 <View style={styles.flex}>
-                  <Text style={styles.insightLabel}>{s.homePattern}</Text>
-                  {(allPatterns ? insights.patterns : insights.patterns.slice(0, 1)).map((line) => (
+                  {!!patterns.length && <Text style={styles.insightLabel}>{s.homePattern}</Text>}
+                  {(allPatterns ? patterns : patterns.slice(0, 1)).map((line) => (
                     <Text key={line} style={styles.insightText}>
                       {line}
                     </Text>
                   ))}
-                  {(insights.patterns.length > 1 || insights.tomorrow.length > 1) && (
+                  {more && (
                     <Tap style={styles.morePatterns} onPress={() => setAllPatterns(!allPatterns)} accessibilityRole="button" accessibilityState={{ expanded: allPatterns }}>
-                      <Text style={styles.askText}>{allPatterns ? s.journalShowFewer : insights.patterns.length > 1 ? s.homeAllPatterns.replace("{n}", String(insights.patterns.length)) : s.homeSeeAll}</Text>
+                      <Text style={styles.askText}>{allPatterns ? s.journalShowFewer : patterns.length > 1 ? s.homeAllPatterns.replace("{n}", String(patterns.length)) : s.homeSeeAll}</Text>
                     </Tap>
                   )}
                   {allPatterns && <Text style={styles.small}>{s.journalNotCause}</Text>}

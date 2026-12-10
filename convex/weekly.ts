@@ -60,7 +60,7 @@ export const send = internalMutation({
     const today = new Date(now + offset * 60_000).toISOString().slice(0, 10);
     const weekStart = shiftDate(today, -6);
     const from = shiftDate(today, -(LOOKBACK_DAYS - 1));
-    const input = await gatherInputs(ctx, userId, from, today);
+    const input = await gatherInputs(ctx, userId, from, today, { doses: true });
     const stats = weekStats(input, dateList(from, today), today);
 
     // Medication reminders answered this week.

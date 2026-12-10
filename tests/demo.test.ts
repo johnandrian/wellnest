@@ -43,7 +43,7 @@ describe("example dashboard data", () => {
 
     const insights = await q(server, "insights:view", { today });
     // The welcome page story: joint pain flares on the days the air pressure drops.
-    expect(insights.patterns[0]).toMatch(/^Pain averaged 7\/10 on days with a drop in air pressure/);
+    expect(insights.patterns[0]).toMatch(/^Early sign: on days with a drop in air pressure \(5 days\): pain 7\/10 vs 4.4\/10, /);
     expect(insights.tomorrow[0]).toMatch(/air pressure/);
     expect(insights.medEffects[0]).toMatch(/^Pain since changing the dose of Methotrexate/);
   });

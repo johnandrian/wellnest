@@ -10,8 +10,8 @@ import { Id } from "./_generated/dataModel";
 import { complete, CORE_MODEL } from "./lib/cortex";
 import { journalText } from "./lib/journal";
 import { painAsEntries, trackersText } from "./lib/trackers";
-import { dateList, findPatterns, labEffects, medEffects, shiftDate, sliceInputs } from "./lib/insights";
-import { labEffectText, medEffectText, patternText } from "./lib/insightsText";
+import { dateList, findPatterns, groupPatterns, labEffects, medEffects, shiftDate, sliceInputs } from "./lib/insights";
+import { groupText, labEffectText, medEffectText } from "./lib/insightsText";
 import { LANGUAGES, langOf } from "./lib/language";
 import { localToday } from "./journal";
 import { gatherInputs, labPoints, medChanges } from "./insights";
@@ -47,7 +47,7 @@ export const context = internalQuery({
     const sinceDate = new Date(sinceMs).toISOString().slice(0, 10);
     const from = sinceDate < shiftDate(today, -14) ? sinceDate : shiftDate(today, -14);
     // Two weeks more for medication before/after.
-    const input = await gatherInputs(ctx, visit.userId, shiftDate(from, -14), today);
+    const input = await gatherInputs(ctx, visit.userId, shiftDate(from, -14), today, { doses: true });
     const recent = sliceInputs(input, from);
     const meds = await ctx.db.query("medications").withIndex("by_user_and_active", (q) => q.eq("userId", visit.userId)).take(100);
     const sideEffects = (await ctx.db.query("sideEffects").withIndex("by_user", (q) => q.eq("userId", visit.userId)).take(200)).filter((e) => e.date >= from);
@@ -65,8 +65,8 @@ export const context = internalQuery({
       sideEffects.length && `Side effects: ${sideEffects.map((e) => `${e.date} ${medName.get(e.medicationId) ?? ""}: ${e.effect}${e.severity !== undefined ? ` ${e.severity}/10` : ""}`).join("; ")}`,
       journalText([...recent.entries, ...painAsEntries(recent.trackers)], recent.health, recent.daily),
       trackersText(recent.trackers, user?.peakFlowBest),
-      ...findPatterns(recent, dateList(from, today)).map((p) => `Pattern: ${patternText(p, "en", unitsOf(user))}`),
-      ...medEffects(input, changes, dateList(shiftDate(from, -14), today), today).map((e) => `Medication before/after: ${medEffectText(e, "en", unitsOf(user))}`),
+      ...groupPatterns(findPatterns(recent, dateList(from, today), 12)).map((g) => `Pattern: ${groupText(g, "en", unitsOf(user))}`),
+      ...new Set(medEffects(input, changes, dateList(shiftDate(from, -14), today), today).map((e) => `Medication before/after: ${medEffectText(e, "en", unitsOf(user))}`)),
       ...labEffects(await labPoints(ctx, visit.userId, shiftDate(today, -365 - 180)), await medChanges(ctx, visit.userId, shiftDate(today, -365))).map(
         (e) => `Lab result before/after a medication change: ${labEffectText(e, "en", unitsOf(user))}`,
       ),

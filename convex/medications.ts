@@ -321,6 +321,30 @@ export async function recentUse(ctx: QueryCtx, m: Doc<"medications">, now: numbe
   return { kind: "scheduled" as const, taken: Math.min(taken, due.length), due: due.length, of: RATE_DAYS };
 }
 
+// Days with an answered scheduled dose from `from` up to (not including) `to`, and whether one was skipped that day.
+// Only answered doses count: a dose never marked may well have been taken, and due times worked out from today's
+// schedule wouldn't match doses logged before a schedule change or pause. For patterns (convex/lib/insights.ts).
+export async function doseDays(ctx: QueryCtx, userId: Id<"users">, from: string, to: string): Promise<{ date: string; missed: boolean }[]> {
+  const meds = await ctx.db.query("medications").withIndex("by_user_and_active", (q) => q.eq("userId", userId)).take(100);
+  // A day either side of the range in UTC, then cut to each medication's own local dates.
+  const start = Date.parse(`${from}T00:00:00Z`) - DAY_MS;
+  const stop = Date.parse(`${to}T00:00:00Z`) + DAY_MS;
+  const days = new Map<string, boolean>();
+  for (const m of meds) {
+    if (!isTimed(m.schedule)) continue;
+    const logs = await ctx.db
+      .query("doseLogs")
+      .withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id).gte("dueAt", start).lt("dueAt", stop))
+      .take(1000);
+    for (const l of logs) {
+      const date = localParts(l.dueAt, m.timeZone, m.utcOffsetMin).date;
+      if (date < from || date >= to) continue;
+      days.set(date, (days.get(date) ?? false) || l.status === "skipped");
+    }
+  }
+  return [...days].map(([date, missed]) => ({ date, missed })).sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
 export const use = query({
   args: { id: v.id("medications"), now: v.number() },
   handler: async (ctx, { id, now }) => {
