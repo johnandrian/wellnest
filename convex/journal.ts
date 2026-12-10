@@ -335,3 +335,45 @@ export const logFromNote = internalMutation({
     await ctx.db.patch(id, { logged });
   },
 });
+
+// One-time cleanup after a word was added to normalizeSymptom's same-symptom list: renames older entries so they group
+// with the new ones, and the symptoms noted under journal notes. When the day already has an entry under the new name,
+// the two become one (the higher severity, both notes), keeping one entry per symptom per day. Run once after
+// deploying: `npx convex run journal:mergeSymptomNames`. Safe to run again.
+export const mergeSymptomNames = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("symptomEntries").paginate({ numItems: 100, cursor: cursor ?? null });
+    for (const row of page.page) {
+      const name = normalizeSymptom(row.symptom);
+      if (name === row.symptom || !(await ctx.db.get(row._id))) continue;
+      const sameDay = await ctx.db.query("symptomEntries").withIndex("by_user_and_date", (q) => q.eq("userId", row.userId).eq("date", row.date)).take(MAX_PER_DAY);
+      const keep = sameDay.find((e) => e._id !== row._id && e.symptom === name);
+      if (!keep) {
+        await ctx.db.patch(row._id, { symptom: name });
+        continue;
+      }
+      const severity = Math.max(keep.severity ?? -1, row.severity ?? -1);
+      const note = [keep.note, row.note].filter(Boolean).join(" ").slice(0, 1000) || undefined;
+      await ctx.db.patch(keep._id, { ...(severity >= 0 && { severity }), note });
+      await ctx.db.delete(row._id);
+    }
+    if (page.isDone) await ctx.scheduler.runAfter(0, internal.journal.mergeNoteSymptoms, { cursor: null });
+    else await ctx.scheduler.runAfter(0, internal.journal.mergeSymptomNames, { cursor: page.continueCursor });
+    return null;
+  },
+});
+
+// The second half of mergeSymptomNames: the symptoms noted under journal notes.
+export const mergeNoteSymptoms = internalMutation({
+  args: { cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { cursor }) => {
+    const page = await ctx.db.query("journalNotes").paginate({ numItems: 200, cursor });
+    for (const note of page.page) {
+      if (!note.logged?.some((l) => normalizeSymptom(l.symptom) !== l.symptom)) continue;
+      await ctx.db.patch(note._id, { logged: note.logged.map((l) => ({ ...l, symptom: normalizeSymptom(l.symptom) })) });
+    }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.journal.mergeNoteSymptoms, { cursor: page.continueCursor });
+    return null;
+  },
+});

@@ -253,3 +253,71 @@ export const fromChat = internalMutation({
     }
   },
 });
+
+// ---------- Pain in the daily check-in ("How's today?") ----------
+// For people who track pain (it's one of their focuses, or they logged it in the last 30 days), the check-in card has
+// a 0-10 pain row. It writes the same pain entries as the Pain tracker, one per day from the card, and can copy where
+// it hurt and what it felt like from the last entry, so a usual day is one tap.
+const PAIN_LOOKBACK_DAYS = 30;
+const daysBefore = (date: string, n: number) => new Date(Date.parse(`${date}T12:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+
+// `date` is the phone's today; a date past the server's today (a time zone not synced yet) becomes the server's, the
+// same day addEntry saves to, so the card reads the entry it wrote.
+async function painState(ctx: QueryCtx, userId: Id<"users">, asked: string) {
+  const user = await ctx.db.get(userId);
+  const serverToday = localToday(user);
+  const date = isDate(asked) && asked <= serverToday ? asked : serverToday;
+  // Pain entries only, read newest first through every tracker's entries (up to a cap), so frequent glucose or blood
+  // pressure readings don't push older pain out of view.
+  const recent = [];
+  let scanned = 0;
+  for await (const e of ctx.db
+    .query("trackerEntries")
+    .withIndex("by_user_and_date", (q) => q.eq("userId", userId).gte("date", daysBefore(date, PAIN_LOOKBACK_DAYS)).lte("date", date))
+    .order("desc")) {
+    if (e.pain) recent.push(e);
+    if (++scanned >= 3000) break;
+  }
+  if (!user?.focus?.includes("pain") && !recent.length) return null;
+  const today = recent.filter((e) => e.date === date).sort((a, b) => b.at - a.at);
+  const last = recent.find((e) => e.date < date && (e.pain!.locations.length || e.pain!.types.length));
+  return { date, today, last: last ? { locations: last.pain!.locations, types: last.pain!.types } : null };
+}
+
+export const checkinPain = query({
+  args: { date: v.string() },
+  handler: async (ctx, { date }) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId || !isDate(date)) return null;
+    const state = await painState(ctx, userId, date);
+    if (!state) return null;
+    const [latest] = state.today;
+    return {
+      severity: latest ? latest.pain!.severity : null,
+      // Where and how today's pain was, if the latest entry says.
+      locations: latest?.pain!.locations ?? [],
+      types: latest?.pain!.types ?? [],
+      last: state.last,
+    };
+  },
+});
+
+// A tap on the card's pain row: changes today's latest pain entry if there is one, or adds one. `sameAsLast` copies
+// where it hurt and what it felt like from the last day that said.
+export const logCheckinPain = mutation({
+  args: { date: v.string(), severity: v.number(), sameAsLast: v.optional(v.boolean()) },
+  handler: async (ctx, { date, severity, sameAsLast }) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Not signed in");
+    const state = await painState(ctx, userId, date);
+    const [latest] = state?.today ?? [];
+    const copied = sameAsLast && state?.last ? state.last : null;
+    if (latest) {
+      const pain = cleanPain({ ...latest.pain!, severity, ...(copied ?? {}) });
+      if ("error" in pain) throw new Error(pain.error);
+      await ctx.db.patch(latest._id, { pain });
+      return latest._id;
+    }
+    return (await addEntry(ctx, userId, { tracker: "pain", date: state?.date ?? date, pain: { severity, locations: copied?.locations ?? [], types: copied?.types ?? [] } }, "manual")).id;
+  },
+});

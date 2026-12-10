@@ -1,5 +1,6 @@
 // "How's today?": mood, energy and sleep quality in one tap each (convex/daily.ts), each row with its icon and the two
-// ends of its scale named under the faces, and an optional Food and drinks row (foods and caffeine drinks) for
+// ends of its scale named under the faces (drawn, ./Face.tsx), pain 0-10 for people who track it (convex/trackers.ts
+// checkinPain, with "same places as last time"), and an optional Food and drinks row (foods and caffeine drinks) for
 // patterns. In the chat it's one line above the messages until today is answered or
 // skipped, opening into the card when tapped; in the Journal tab and on the dashboard it's always the full card.
 import { useState } from "react";
@@ -14,8 +15,9 @@ import type { Strings } from "./i18n";
 import { TapBars } from "./TapBars";
 import { formatDate } from "./format";
 import { Reveal, SwapIcon } from "./Motion";
+import { Face } from "./Face";
 
-const FACES = ["😣", "🙁", "😐", "🙂", "😄"];
+const LEVELS = [0, 1, 2, 3, 4];
 const KEYS = ["mood", "energy", "sleepQuality"] as const;
 // The same pictures as these measures everywhere else (src/iconMap.ts).
 const ICONS = { mood: "mood", energy: "energy", sleepQuality: "sleepQuality" } as const;
@@ -43,7 +45,9 @@ export function DailyCard({ s, inChat = false, bare = false }: { s: Strings; inC
         values={today}
         onPick={(k, v) => void log({ [k]: v, date })}
         bare
-      />
+      >
+        <PainRow s={s} date={date} />
+      </DailyCardView>
     );
   const answered = KEYS.every((k) => today[k] !== null);
   if (inChat && (answered || today.skipped)) return null;
@@ -74,7 +78,9 @@ export function DailyCard({ s, inChat = false, bare = false }: { s: Strings; inC
       values={today}
       onPick={(k, v) => void log({ [k]: v, date })}
       food={{ foods: today.foods, caffeine: today.caffeine, onFoods: (foods) => void log({ foods, date }), onCaffeine: (caffeine) => void log({ caffeine, date }) }}
-    />
+    >
+      <PainRow s={s} date={date} />
+    </DailyCardView>
   );
 }
 
@@ -83,7 +89,7 @@ export type DailyKey = (typeof KEYS)[number];
 // The card itself, from values passed in (the public demo keeps its answers on the page).
 // `bare`: inside the chat's one-line check-in, which has its own title and frame.
 // `food`: the Food and drinks row, in the Journal (not on the dashboard, in the chat, or in the demo).
-export function DailyCardView({ s, values, onPick, onSkip, inset = false, bare = false, food }: {
+export function DailyCardView({ s, values, onPick, onSkip, inset = false, bare = false, food, children }: {
   s: Strings;
   values: Record<DailyKey, number | null>;
   onPick: (k: DailyKey, v: number) => void;
@@ -91,6 +97,7 @@ export function DailyCardView({ s, values, onPick, onSkip, inset = false, bare =
   inset?: boolean;
   bare?: boolean;
   food?: Food;
+  children?: React.ReactNode; // more rows under the three (the pain row)
 }) {
   const label = { mood: s.dailyMood, energy: s.dailyEnergy, sleepQuality: s.dailySleep };
   const ends = { mood: [s.dailyMoodLow, s.dailyMoodHigh], energy: [s.dailyEnergyLow, s.dailyEnergyHigh], sleepQuality: [s.dailySleepLow, s.dailySleepHigh] };
@@ -105,16 +112,16 @@ export function DailyCardView({ s, values, onPick, onSkip, inset = false, bare =
           </View>
           <View>
             <View style={styles.faces} accessibilityRole="radiogroup" accessibilityLabel={label[k]}>
-              {FACES.map((face, i) => (
+              {LEVELS.map((i) => (
                 <Tap
-                  key={face}
+                  key={i}
                   style={[styles.face, values[k] === i + 1 && styles.faceOn]}
                   onPress={() => onPick(k, i + 1)}
                   accessibilityRole="radio"
                   accessibilityLabel={`${label[k]} ${i + 1}/5${i === 0 ? `, ${ends[k][0]}` : i === 4 ? `, ${ends[k][1]}` : ""}`}
                   accessibilityState={{ selected: values[k] === i + 1 }}
                 >
-                  <Text style={styles.faceText}>{face}</Text>
+                  <Face level={i} size={values[k] === i + 1 ? 32 : 27} picked={values[k] === i + 1} dim={values[k] !== null && values[k] !== i + 1} />
                 </Tap>
               ))}
             </View>
@@ -125,10 +132,62 @@ export function DailyCardView({ s, values, onPick, onSkip, inset = false, bare =
           </View>
         </View>
       ))}
+      {children}
       {food && <FoodRow s={s} food={food} />}
       {onSkip && (
         <Tap style={styles.skip} onPress={onSkip} accessibilityRole="button">
           <Text style={styles.link}>{s.dailyNotToday}</Text>
+        </Tap>
+      )}
+    </View>
+  );
+}
+
+// Pain 0-10, for people who track it: one tap saves today's pain (the same entries as the Pain tracker), and "Same as
+// last time" adds where it hurt and what it felt like from the last day that said.
+const PAIN = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+function PainRow({ s, date }: { s: Strings; date: string }) {
+  const pain = useQuery(api.trackers.checkinPain, { date });
+  const log = useMutation(api.trackers.logCheckinPain);
+  if (!pain) return null;
+  const where = (p: { locations: string[]; types: string[] }) =>
+    [p.locations.map((l) => s[`loc_${l}` as "loc_head"]).join(", "), p.types.map((t) => s[`ptype_${t}` as "ptype_aching"]).join(", ")].filter(Boolean).join(" · ");
+  const described = pain.locations.length > 0 || pain.types.length > 0;
+  return (
+    <View style={styles.painRow}>
+      <View style={styles.labelRow}>
+        <Icon name="pain" size={18} color={colors.primary} />
+        <Text style={styles.label}>{s.dailyPain}</Text>
+      </View>
+      <View style={styles.painScale} accessibilityRole="radiogroup" accessibilityLabel={s.dailyPain}>
+        {PAIN.map((n) => {
+          const on = pain.severity === n;
+          const tone = scaleColor(1 - n / 10);
+          return (
+            <Tap
+              key={n}
+              style={[styles.painNum, { borderColor: tone }, on && { backgroundColor: tone + "40", borderWidth: 2.5 }]}
+              // Side by side the circles are close, so the extra tap area only goes up and down.
+              hitSlop={{ top: 8, bottom: 8, left: 1, right: 1 }}
+              onPress={() => void log({ date, severity: n })}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={`${s.dailyPain} ${n}/10${n === 0 ? `, ${s.dailyPainLow}` : n === 10 ? `, ${s.dailyPainHigh}` : ""}`}
+            >
+              <Text style={[styles.painText, on && styles.painTextOn]}>{n}</Text>
+            </Tap>
+          );
+        })}
+      </View>
+      <View style={styles.ends}>
+        <Text style={styles.end}>{s.dailyPainLow}</Text>
+        <Text style={styles.end}>{s.dailyPainHigh}</Text>
+      </View>
+      {pain.severity !== null && described && <Text style={styles.end}>{where(pain)}</Text>}
+      {pain.severity !== null && !described && pain.last && (
+        <Tap style={styles.same} onPress={() => void log({ date, severity: pain.severity!, sameAsLast: true })} accessibilityRole="button">
+          <Ionicons name="repeat-outline" size={16} color={colors.primary} />
+          <Text style={styles.sameText}>{s.painSameAsLast.replace("{where}", where(pain.last))}</Text>
         </Tap>
       )}
     </View>
@@ -242,8 +301,17 @@ const styles = themed(() => ({
   ends: { flexDirection: "row", justifyContent: "space-between" },
   end: { color: colors.muted, fontSize: 11 },
   face: { width: 40, height: 40, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "transparent" },
-  faceOn: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
-  faceText: { fontSize: 20 },
+  // The picked face is filled and bigger (./Face.tsx), so no ring around it.
+  faceOn: {},
+  painRow: { gap: 6, marginTop: 4 },
+  // One line at any width: the circles shrink to fit, with extra tap area above and below.
+  painScale: { flexDirection: "row", gap: 3 },
+  painNum: { flex: 1, maxWidth: 32, aspectRatio: 1, borderRadius: 16, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  painText: { fontSize: 12, fontWeight: "600", color: colors.text },
+  // The picked number on a light tint of its color, in the text color, so it reads in light and dark mode.
+  painTextOn: { fontWeight: "800" },
+  same: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 36, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.primarySoft },
+  sameText: { color: colors.primary, fontSize: 13, fontWeight: "600", flexShrink: 1 },
   // "Not today": small words, but a full-size tap area.
   skip: { alignSelf: "flex-end", minHeight: TOUCH, justifyContent: "center", paddingHorizontal: 8 },
   link: { color: colors.muted, fontSize: 14 },
