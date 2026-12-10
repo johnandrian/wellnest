@@ -126,7 +126,8 @@ export function HubPanel({
             )}
             <View style={styles.titles}>
               <Text style={styles.kicker} numberOfLines={1}>
-                {new Date(now).toLocaleDateString(s.locale, { weekday: "long", month: "long", day: "numeric" })}
+                {/* Short on a phone ("Wed, Dec 9"), so it isn't cut off next to the bell and Settings. */}
+                {new Date(now).toLocaleDateString(s.locale, narrow ? { weekday: "short", month: "short", day: "numeric" } : { weekday: "long", month: "long", day: "numeric" })}
               </Text>
               {tool ? (
                 <Text style={styles.title} numberOfLines={1} accessibilityRole="header">

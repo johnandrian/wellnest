@@ -281,6 +281,8 @@ export function TrackersSection({ s, days, since }: { s: Strings; days: string[]
   };
 
   const list = tracker ? (data?.[tracker] ?? []) : [];
+  // The newest pain entry that says where it hurt, for "Same as last time".
+  const lastPain = [...(data?.pain ?? [])].sort((a, b) => b.at - a.at).find((p) => p.locations.length || p.types.length) ?? null;
 
   return (
     <View style={styles.wrap}>
@@ -307,6 +309,14 @@ export function TrackersSection({ s, days, since }: { s: Strings; days: string[]
           <Text style={styles.label}>{s.trkPainScore}</Text>
           <SeverityScale value={severity} onChange={setSeverity} label={s.trkPainScore} s={s} />
           <Text style={styles.label}>{s.trkWhere}</Text>
+          {!editing && !locations.length && !types.length && lastPain && (
+            <Tap style={[styles.chip, styles.chipOn, styles.sameChip]} onPress={() => (setLocations(lastPain.locations), setTypes(lastPain.types))} accessibilityRole="button">
+              <Ionicons name="repeat-outline" size={15} color={colors.primary} />
+              <Text style={[styles.chipText, styles.chipTextOn]}>
+                {s.painSameAsLast.replace("{where}", [lastPain.locations.map((l: string) => s[`loc_${l}` as "loc_head"]).join(", "), lastPain.types.map((x: string) => s[`ptype_${x}` as "ptype_aching"]).join(", ")].filter(Boolean).join(" · "))}
+              </Text>
+            </Tap>
+          )}
           <Chips items={LOCATIONS} selected={locations as (typeof LOCATIONS)[number][]} onToggle={(x) => setLocations(toggle(locations, x))} label={(x) => s[`loc_${x}`]} />
           <Text style={styles.label}>{s.trkFeelsLike}</Text>
           <Chips items={TYPES} selected={types as (typeof TYPES)[number][]} onToggle={(x) => setTypes(toggle(types, x))} label={(x) => s[`ptype_${x}`]} />
@@ -567,6 +577,7 @@ function Zone({ color, text }: { color: string; text: string }) {
 }
 
 const styles = themed(() => ({
+  sameChip: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
   wrap: { gap: 8 },
   section: { fontSize: 17, fontWeight: "700", color: colors.text, marginTop: 6 },
   form: { gap: 8 },
