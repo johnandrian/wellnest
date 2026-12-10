@@ -15,6 +15,7 @@ export type DemoContent = {
   weekly: string;
   doseChange: string;
   nausea: string;
+  jointPain: string; // what the ibuprofen was taken for
   team: { rheum: string; pt: string; pcp: string; clinic: string; ptClinic: string; pcpClinic: string };
   roles: { rheum: string; pt: string; pcp: string };
   visits: { rheum: string; labs: string; pt: string; physical: string; rheumNotes: string; labsNotes: string; physicalNotes: string; ptPrep: string };
@@ -43,6 +44,7 @@ const en: DemoContent = {
   weekly: "Once a week, with food",
   doseChange: "15 mg to 20 mg a week",
   nausea: "Nausea",
+  jointPain: "Joint pain",
   team: { rheum: "Dr. Maya Chen", pt: "Sam Rivera", pcp: "Dr. Priya Patel", clinic: "Riverside Rheumatology", ptClinic: "Eastside Physical Therapy", pcpClinic: "Hawthorne Family Medicine" },
   roles: { rheum: "Rheumatologist", pt: "Physical therapist", pcp: "Primary care doctor" },
   visits: {
@@ -111,6 +113,7 @@ const es: DemoContent = {
   weekly: "Una vez a la semana, con comida",
   doseChange: "De 15 mg a 20 mg por semana",
   nausea: "Náuseas",
+  jointPain: "Dolor articular",
   team: { rheum: "Dra. Maya Chen", pt: "Sam Rivera", pcp: "Dra. Priya Patel", clinic: "Reumatología Riverside", ptClinic: "Fisioterapia Eastside", pcpClinic: "Medicina Familiar Hawthorne" },
   roles: { rheum: "Reumatóloga", pt: "Fisioterapeuta", pcp: "Médica de cabecera" },
   visits: {
@@ -179,6 +182,7 @@ const el: DemoContent = {
   weekly: "Μία φορά την εβδομάδα, με φαγητό",
   doseChange: "Από 15 mg σε 20 mg την εβδομάδα",
   nausea: "Ναυτία",
+  jointPain: "Πόνος στις αρθρώσεις",
   team: { rheum: "Δρ. Μάγια Τσεν", pt: "Σαμ Ριβέρα", pcp: "Δρ. Πρίγια Πατέλ", clinic: "Ρευματολογικό Riverside", ptClinic: "Φυσικοθεραπεία Eastside", pcpClinic: "Οικογενειακή Ιατρική Hawthorne" },
   roles: { rheum: "Ρευματολόγος", pt: "Φυσικοθεραπευτής", pcp: "Γενική ιατρός" },
   visits: {
@@ -247,6 +251,7 @@ const zh: DemoContent = {
   weekly: "每周一次，随餐服用",
   doseChange: "每周 15 mg 增至 20 mg",
   nausea: "恶心",
+  jointPain: "关节痛",
   team: { rheum: "Maya Chen 医生", pt: "Sam Rivera", pcp: "Priya Patel 医生", clinic: "Riverside 风湿科", ptClinic: "Eastside 物理治疗", pcpClinic: "Hawthorne 家庭医学" },
   roles: { rheum: "风湿科医生", pt: "物理治疗师", pcp: "家庭医生" },
   visits: {

@@ -19,6 +19,8 @@ import { alertCircle } from "./circle";
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A dose due within a minute of a course's end counts as past it ("every 12 hours for 1 day" is 2 reminders).
 const END_SLACK_MS = 60_000;
+// The app's skip reasons (src/TodayDoses.tsx) in words, for the model and reports.
+const SKIP_WORDS: Record<string, string> = { forgot: "forgot", sideEffects: "side effects", ranOut: "ran out", feltFine: "felt fine", doctor: "doctor's advice" };
 export const SNOOZE_MS = 15 * 60_000;
 // How far from a due time a dose can still be answered from the Today list (yesterday's late dose, tonight's early one).
 const ANSWER_WINDOW_MS = 2 * DAY_MS;
@@ -169,7 +171,8 @@ async function recordDose(ctx: MutationCtx, userId: Id<"users">, medicationId: I
     .unique();
   const wasTaken = existing?.status === "taken";
   const takenAt = status === "taken" ? (wasTaken ? existing.takenAt : tappedAt(at)) : undefined;
-  if (existing) await ctx.db.patch(existing._id, { status, takenAt });
+  // A changed answer drops the old answer's reason ("ran out" doesn't fit a dose now taken).
+  if (existing) await ctx.db.patch(existing._id, { status, takenAt, ...(existing.status !== status && { reason: undefined }) });
   else await ctx.db.insert("doseLogs", { userId, medicationId, dueAt, status, takenAt });
   if (status === "taken" && !wasTaken) await useSupply(ctx, medicationId);
   if (status !== "taken" && wasTaken) await giveBack(ctx, medicationId);
@@ -218,6 +221,21 @@ export const takeNow = mutation({
     await ctx.db.insert("doseLogs", { userId: med.userId, medicationId, dueAt: now, status: "taken", takenAt: now });
     await useSupply(ctx, medicationId);
     return now;
+  },
+});
+
+// Why: what an as-needed dose was for, or why a dose was skipped. Set after the dose is logged; null clears it.
+export const SKIP_REASONS = ["forgot", "sideEffects", "ranOut", "feltFine", "doctor"] as const;
+export const setReason = mutation({
+  args: { medicationId: v.id("medications"), dueAt: v.number(), reason: v.union(v.string(), v.null()) },
+  handler: async (ctx, { medicationId, dueAt, reason }) => {
+    const med = await ownMed(ctx, medicationId);
+    const row = await ctx.db
+      .query("doseLogs")
+      .withIndex("by_medication_and_due", (q) => q.eq("medicationId", med._id).eq("dueAt", dueAt))
+      .unique();
+    if (!row) throw new Error("Log the dose first.");
+    await ctx.db.patch(row._id, { reason: reason?.trim().slice(0, 60) || undefined });
   },
 });
 
@@ -271,22 +289,51 @@ export const today = query({
       .query("medications")
       .withIndex("by_user_and_active", (q) => q.eq("userId", userId).eq("active", true))
       .take(MAX_ACTIVE);
-    const doses: { medicationId: Id<"medications">; name: string; dose: string | null; dueAt: number; time: string; status: "taken" | "skipped" | null; takenAt: number | null }[] = [];
-    const asNeeded: { medicationId: Id<"medications">; name: string; dose: string | null; taken: number[] }[] = [];
+    const doses: { medicationId: Id<"medications">; name: string; dose: string | null; dueAt: number; time: string; status: "taken" | "skipped" | null; takenAt: number | null; reason: string | null }[] = [];
+    const asNeeded: {
+      medicationId: Id<"medications">;
+      name: string;
+      dose: string | null;
+      taken: number[];
+      reasons: (string | null)[]; // what each of today's doses was for, alongside `taken`
+      recent: number[]; // doses since 3 days before `from`, for "last taken", the 24-hour count, and gaps up to 72 hours
+      minHours: number | null;
+      maxPerDay: number | null;
+      pastReasons: string[]; // what earlier doses were for, most recent first, for one-tap picking
+    }[] = [];
     for (const m of meds) {
+      if (!isTimed(m.schedule)) {
+        // Three days back from the start of today, so "last taken" sees last night's doses and the longest gap
+        // allowed between doses (72 hours) can be checked.
+        const logs = await ctx.db
+          .query("doseLogs")
+          .withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id).gte("dueAt", from - 3 * DAY_MS).lt("dueAt", to))
+          .take(200);
+        const taken = logs.filter((l) => l.status === "taken");
+        const today = taken.filter((l) => l.dueAt >= from);
+        const earlier = await ctx.db.query("doseLogs").withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id)).order("desc").take(40);
+        asNeeded.push({
+          medicationId: m._id,
+          name: m.name,
+          dose: m.dose ?? null,
+          taken: today.map((l) => l.dueAt),
+          reasons: today.map((l) => l.reason ?? null),
+          recent: taken.map((l) => l.dueAt),
+          minHours: m.schedule.minHours ?? null,
+          maxPerDay: m.schedule.maxPerDay ?? null,
+          pastReasons: [...new Set(earlier.flatMap((l) => (l.reason ? [l.reason] : [])))].slice(0, 4),
+        });
+        continue;
+      }
       const logs = await ctx.db
         .query("doseLogs")
         .withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id).gte("dueAt", from).lt("dueAt", to))
         .take(100);
-      if (!isTimed(m.schedule)) {
-        asNeeded.push({ medicationId: m._id, name: m.name, dose: m.dose ?? null, taken: logs.filter((l) => l.status === "taken").map((l) => l.dueAt) });
-        continue;
-      }
       // Only doses since the medication was added: a noon start doesn't owe the morning dose.
       for (const at of dueTimes(m.schedule, Math.max(from, m._creationTime), to, m.timeZone, m.utcOffsetMin, 48)) {
         const log = logs.find((l) => l.dueAt === at);
         const time = localParts(at, m.timeZone, m.utcOffsetMin).time;
-        doses.push({ medicationId: m._id, name: m.name, dose: doseAt(time, m.dose, m.timeDoses) ?? null, dueAt: at, time, status: log?.status ?? null, takenAt: log?.takenAt ?? null });
+        doses.push({ medicationId: m._id, name: m.name, dose: doseAt(time, m.dose, m.timeDoses) ?? null, dueAt: at, time, status: log?.status ?? null, takenAt: log?.takenAt ?? null, reason: log?.reason ?? null });
       }
     }
     doses.sort((a, b) => a.dueAt - b.dueAt || a.name.localeCompare(b.name));
@@ -424,6 +471,13 @@ export async function medicationsText(ctx: QueryCtx, userId: Id<"users">, now: n
       .take(500);
     const taken = logs.filter((l) => l.status === "taken").length;
     const skipped = logs.length - taken;
+    // Why doses were skipped, and what as-needed doses were for: "ran out 2, headache 3".
+    const why = (status: "taken" | "skipped") => {
+      const counts = new Map<string, number>();
+      for (const l of logs) if (l.status === status && l.reason) counts.set(l.reason, (counts.get(l.reason) ?? 0) + 1);
+      return [...counts].map(([r, n]) => `${SKIP_WORDS[r] ?? r} ${n}`).join(", ");
+    };
+    const usedDays = new Set(logs.filter((l) => l.status === "taken").map((l) => localParts(l.dueAt, m.timeZone, m.utcOffsetMin).date)).size;
     const since = new Date(m._creationTime).toISOString().slice(0, 10);
     const status = m.active ? "" : m.stoppedAt ? ` (stopped ${new Date(m.stoppedAt).toISOString().slice(0, 10)})` : " (paused)";
     const perTime = m.timeDoses?.length ? ` (${m.timeDoses.map((t) => `${t.time}: ${t.dose}`).join(", ")})` : "";
@@ -433,6 +487,9 @@ export async function medicationsText(ctx: QueryCtx, userId: Id<"users">, now: n
       `${describeSchedule(m.schedule)}${status}, since ${since}` +
       (m.prescriber ? `, prescribed by ${m.prescriber}` : "") +
       (logs.length ? `; last 30 days: ${taken} taken, ${skipped} skipped` : "") +
+      (!isTimed(m.schedule) && taken ? ` (on ${usedDays} different days)` : "") +
+      (why("taken") && !isTimed(m.schedule) ? `; taken for: ${why("taken")}` : "") +
+      (why("skipped") ? `; skip reasons: ${why("skipped")}` : "") +
       (left !== null ? `; about ${left} days of supply left` : "");
     const changes = await ctx.db.query("medicationEvents").withIndex("by_medication", (q) => q.eq("medicationId", m._id)).take(20);
     const doseChanges = changes.filter((e) => e.kind === "dose_changed");

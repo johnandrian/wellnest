@@ -8,6 +8,11 @@ const asDate = (at: number | string) => (typeof at === "string" ? new Date(`${at
 
 export const formatDate = (at: number | string, s: Strings, opts: Opts = { month: "short", day: "numeric" }) => asDate(at).toLocaleDateString(s.locale, opts);
 export const formatTime = (at: number, s: Strings) => new Date(at).toLocaleTimeString(s.locale, { hour: "numeric", minute: "2-digit" });
+// A saved clock time ("20:00") the way times read everywhere else in the app ("8:00 PM", "20:00" in Greek).
+export function formatClock(hhmm: string, s: Strings) {
+  const [h, m] = hhmm.split(":").map(Number);
+  return Number.isFinite(h) && Number.isFinite(m) ? new Date(2026, 0, 1, h, m).toLocaleTimeString(s.locale, { hour: "numeric", minute: "2-digit" }) : hhmm;
+}
 export const formatDateTime = (at: number, s: Strings, opts: Opts = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) =>
   new Date(at).toLocaleString(s.locale, opts);
 

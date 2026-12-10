@@ -536,6 +536,8 @@ export default defineSchema({
     dueAt: v.number(), // for an as-needed dose, when it was taken
     status: v.union(v.literal("taken"), v.literal("skipped")),
     takenAt: v.optional(v.number()), // when Taken was tapped, to tell a late dose from an on-time one
+    // Why: what an as-needed dose was for ("Headache"), or why a dose was skipped (a SKIP_REASONS key, or the user's words).
+    reason: v.optional(v.string()),
   })
     .index("by_medication_and_due", ["medicationId", "dueAt"])
     .index("by_user", ["userId"]),

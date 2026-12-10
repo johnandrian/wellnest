@@ -169,7 +169,7 @@ export function seedDemo(db: MemoryDb, now: number, lang: Lang): string {
     { key: "folic", dose: "1 mg", schedule: { kind: "daily", times: ["08:00"] }, supply: { left: 64, perDose: 1, warnDays: 7 } },
     // Running low, for the refill reminder.
     { key: "hcq", dose: "200 mg", schedule: { kind: "daily", times: ["08:00", "20:00"] }, directions: c.withFood, supply: { left: 7, perDose: 1, warnDays: 7 } },
-    { key: "ibu", dose: "400 mg", schedule: { kind: "asNeeded" }, directions: c.withFood, supply: { left: 40, perDose: 1, warnDays: 5 } },
+    { key: "ibu", dose: "400 mg", schedule: { kind: "asNeeded", minHours: 6, maxPerDay: 3 }, directions: c.withFood, supply: { left: 40, perDose: 1, warnDays: 5 } },
   ];
   const medIds: Record<string, string> = {};
   for (const m of meds) {
@@ -196,9 +196,10 @@ export function seedDemo(db: MemoryDb, now: number, lang: Lang): string {
     db.seed("medicationEvents", { userId, medicationId: id, kind: "started", at: started }, started);
     // Answers to every reminder in the last four weeks, a few skipped; doses due in the last hour wait for an answer.
     if (m.schedule.kind === "asNeeded") continue;
-    for (const due of dueTimes(m.schedule, now - DAYS * DAY, now - HOUR, timeZone, utcOffsetMin)) {
+    // A little over a month, so "taken in the last 30 days" counts only real answers.
+    for (const due of dueTimes(m.schedule, now - Math.max(DAYS, 31) * DAY, now - HOUR, timeZone, utcOffsetMin)) {
       const missed = rand() < 0.05;
-      db.seed("doseLogs", { userId, medicationId: id, dueAt: due, status: missed ? "skipped" : "taken", ...(!missed && { takenAt: due + Math.round(rand() * 40) * 60_000 }) }, due);
+      db.seed("doseLogs", { userId, medicationId: id, dueAt: due, status: missed ? "skipped" : "taken", ...(missed ? { reason: "forgot" } : { takenAt: due + Math.round(rand() * 40) * 60_000 }) }, due);
     }
   }
   // The dose change two weeks ago, marked on every chart.
@@ -207,7 +208,7 @@ export function seedDemo(db: MemoryDb, now: number, lang: Lang): string {
   for (let i = 0; i < DAYS; i++) {
     if (!flare(i) || skip(i)) continue;
     const t = dayAt(i, 13, 10);
-    db.seed("doseLogs", { userId, medicationId: medIds.ibu, dueAt: t, status: "taken", takenAt: t }, t);
+    db.seed("doseLogs", { userId, medicationId: medIds.ibu, dueAt: t, status: "taken", takenAt: t, reason: c.jointPain }, t);
   }
   db.seed("sideEffects", { userId, medicationId: medIds.mtx, date: dates[story.med + 1], effect: c.nausea, severity: 3 }, dayAt(story.med + 1, 9));
   db.seed("sideEffects", { userId, medicationId: medIds.mtx, date: dates[story.med + 8], effect: c.nausea, severity: 2 }, dayAt(story.med + 8, 9));
