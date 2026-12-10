@@ -155,12 +155,12 @@ describe("insights in the app and for the model", () => {
     await seedPainAndHumidity(t, userId);
     await t.run((ctx) => ctx.db.patch(userId, { language: "es", location: "Berkeley" }));
     const view = (await as.query(api.insights.view, { today: TODAY }))!;
-    expect(view.patterns).toEqual(["Dolor: media de 6/10 los días con humedad del 65 % o más (10 días), frente a 2/10 el resto (10)."]);
+    expect(view.patterns).toEqual(["Los días con humedad del 65 % o más (10 días): dolor 6/10 frente a 2/10."]);
     expect(view.weather).toBe("52–68 °F · humedad 40% · calidad del aire 30 (buena)");
     expect(view.hasLocation).toBe(true);
     // Not looked up yet: the location as typed.
     expect(view.weatherPlace).toBe("Berkeley");
-    expect(await other.as.query(api.insights.view, { today: TODAY })).toEqual({ patterns: [], medEffects: [], labEffects: [], weather: null, weatherPlace: null, tomorrow: [], hasLocation: false });
+    expect(await other.as.query(api.insights.view, { today: TODAY })).toEqual({ patterns: [], fresh: [], medEffects: [], labEffects: [], weather: null, weatherPlace: null, tomorrow: [], hasLocation: false });
   });
 
   test("the weather says where it's for: the place name from the map lookup, looked up again for older points", async () => {
@@ -206,7 +206,7 @@ describe("insights in the app and for the model", () => {
     const result = cortexCalls(calls)[1].body.messages.at(-1);
     expect(result.role).toBe("tool");
     expect(result.content).toContain("associations in their own logs, not proof of cause");
-    expect(result.content).toContain("Pain averaged 6/10 on days with humidity of 65% or more (10 days), vs 2/10 on other days (10).");
+    expect(result.content).toContain("On days with humidity of 65% or more (10 days): pain 6/10 vs 2/10.");
   });
 
   test("show_chart puts a chart under the reply and tells the model the numbers; bad metrics are refused", async () => {

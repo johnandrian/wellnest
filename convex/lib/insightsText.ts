@@ -1,7 +1,7 @@
 // Wording for insights (./insights.ts) in the user's language: patterns, medication before/after, today's weather,
 // chart titles and the weekly summary. The model reads the English; the app and the summary use the user's language.
 import type { Lang } from "./language";
-import type { ChartMetric, FactorKey, ForecastMatch, LabEffect, MedEffect, OutcomeKey, Pattern, WEATHER_FACTORS, WeekStat } from "./insights";
+import { EARLY_DAYS, type ChartMetric, type FactorKey, type ForecastMatch, type LabEffect, type MedEffect, type OutcomeKey, type Pattern, type PatternGroup, type WEATHER_FACTORS, type WeekStat } from "./insights";
 import { aqiBand, pollenBand, type WeatherDay } from "./weather";
 import { DEFAULT_UNITS, fmtGlucose, fmtWeight, showTemp, type Units } from "./units";
 
@@ -167,6 +167,29 @@ export function patternText(p: Pattern, lang: Lang, units: Units = DEFAULT_UNITS
   if (lang === "zh") return `${o}：在${c}的日子里平均为 ${a}（${p.worseDays} 天），其他日子为 ${b}（${p.otherDays} 天）。`;
   if (lang === "el") return `${cap(o)}: μέσος όρος ${a} τις μέρες με ${c} (${p.worseDays} μέρες), έναντι ${b} τις υπόλοιπες (${p.otherDays}).`;
   return `${cap(o)} averaged ${a} on days with ${c} (${p.worseDays} days), vs ${b} on other days (${p.otherDays}).`;
+}
+
+// One line per cause, listing everything that was worse with it: "On days with a drop in air pressure (5 days): pain
+// 6.1 vs 4.2, stiffness 3 vs 2." With few days behind it, it starts "Early sign".
+export function groupText(g: PatternGroup, lang: Lang, units: Units = DEFAULT_UNITS): string {
+  const c = conditionText(g, lang, units);
+  const pairs = g.items.map((p) => [outcomeName(p.outcome, lang), outcomeValue(p.outcome, p.worse, lang, units), outcomeValue(p.outcome, p.other, lang, units)]);
+  const early = g.days < EARLY_DAYS;
+  if (lang === "es") {
+    const list = pairs.map(([o, a, b]) => `${o} ${a} frente a ${b}`).join(", ");
+    return `${early ? "Señal temprana: l" : "L"}os días con ${c} (${g.days} días): ${list}.`;
+  }
+  if (lang === "zh") {
+    const list = pairs.map(([o, a, b]) => `${o} ${a}，其他日子 ${b}`).join("；");
+    return `${early ? "初步迹象：" : ""}在${c}的日子里（${g.days} 天）：${list}。`;
+  }
+  if (lang === "el") {
+    const list = pairs.map(([o, a, b]) => `${o} ${a} έναντι ${b}`).join(", ");
+    return `${early ? "Πρώιμη ένδειξη: τ" : "Τ"}ις μέρες με ${c} (${g.days} μέρες): ${list}.`;
+  }
+  const list = pairs.map(([o, a, b]) => `${o} ${a} vs ${b}`);
+  const joined = list.length > 2 ? `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}` : list.join(" and ");
+  return `${early ? "Early sign: on" : "On"} days with ${c} (${g.days} days): ${joined}.`;
 }
 
 const shortDate = (date: string, lang: Lang) =>

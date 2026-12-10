@@ -280,6 +280,26 @@ export function findPatterns(input: Inputs, dates: string[], limit = 6, only?: r
   return found.sort((a, b) => b.effect - a.effect).slice(0, limit);
 }
 
+// Patterns that share a cause, together: "on the 5 days with a drop in air pressure, pain, stiffness, and sleep were
+// worse" is one finding, not five. Strongest first; `days` is the most days any of them had on the worse side. A
+// cause with a cutoff (under 6.5 h of sleep) can land on a slightly different cutoff per outcome, since each splits
+// at its own median; the group keeps its strongest one's.
+export type PatternGroup = { factor: FactorKey; side: Pattern["side"]; threshold?: number; items: Pattern[]; days: number; effect: number };
+export function groupPatterns(patterns: Pattern[]): PatternGroup[] {
+  const groups = new Map<string, PatternGroup>();
+  for (const p of [...patterns].sort((a, b) => b.effect - a.effect)) {
+    const key = `${p.factor}|${p.side}`;
+    const g = groups.get(key);
+    if (g) {
+      g.items.push(p);
+      g.days = Math.max(g.days, p.worseDays);
+    } else groups.set(key, { factor: p.factor, side: p.side, threshold: p.threshold, items: [p], days: p.worseDays, effect: p.effect });
+  }
+  return [...groups.values()];
+}
+// Fewer days than this on the worse side, and a pattern is called an early sign.
+export const EARLY_DAYS = 8;
+
 // ---------- Flare forecast: tomorrow's weather against the user's own weather patterns ----------
 
 export const WEATHER_FACTORS = ["tempMax", "humidity", "pressureDrop", "rain", "aqi", "pollen"] as const satisfies readonly FactorKey[];

@@ -6,8 +6,8 @@ import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { internalQuery, query, QueryCtx } from "./_generated/server";
 import { Doc, Id } from "./_generated/dataModel";
-import { CHART_METRICS, ChartMetric, chartMarks, chartSeries, Chart, dateList, findPatterns, forecastMatches, ForecastMatch, Inputs, labEffects, LabPoint, MedChange, medEffects, shiftDate, sliceInputs, WEATHER_FACTORS } from "./lib/insights";
-import { chartName, forecastLine, labEffectText, medEffectText, patternText, weatherLine } from "./lib/insightsText";
+import { CHART_METRICS, ChartMetric, chartMarks, chartSeries, Chart, dateList, EARLY_DAYS, findPatterns, forecastMatches, groupPatterns, ForecastMatch, Inputs, labEffects, LabPoint, MedChange, medEffects, shiftDate, sliceInputs, WEATHER_FACTORS } from "./lib/insights";
+import { chartName, forecastLine, groupText, labEffectText, medEffectText, weatherLine } from "./lib/insightsText";
 import { isDate } from "./lib/health";
 import { Lang, langOf } from "./lib/language";
 import { zoneOffsetMin } from "./lib/reminders";
@@ -93,7 +93,8 @@ async function computed(ctx: QueryCtx, userId: Id<"users">, today: string) {
   const input = await gatherInputs(ctx, userId, medFrom, today);
   const labFrom = shiftDate(today, -LAB_LOOKBACK_DAYS);
   return {
-    patterns: findPatterns(sliceInputs(input, from), dates),
+    // More than are shown, so that patterns sharing a cause can come together (groupPatterns).
+    patterns: findPatterns(sliceInputs(input, from), dates, 12),
     effects: medEffects(input, await medChanges(ctx, userId, shiftDate(today, -MED_LOOKBACK_DAYS)), dateList(medFrom, today), today),
     labs: labEffects(await labPoints(ctx, userId, shiftDate(labFrom, -180)), await medChanges(ctx, userId, labFrom), input, dateList(medFrom, today)),
     weatherToday: input.weather.find((w) => w.date === today),
@@ -118,8 +119,14 @@ export const view = query({
     const lang = langOf(user);
     const units = unitsOf(user);
     const { patterns, effects, labs, weatherToday } = await computed(ctx, userId, today);
+    const groups = groupPatterns(patterns).slice(0, 6);
+    const matches = await tomorrowMatches(ctx, userId, today);
+    const forecast = new Set(matches.map((m) => m.pattern.factor));
     return {
-      patterns: patterns.map((p) => patternText(p, lang, units)),
+      // One line per cause, strongest first.
+      patterns: groups.map((g) => groupText(g, lang, units)),
+      // The same, less the causes tomorrow's heads-up already names, for the dashboard.
+      fresh: groups.filter((g) => !forecast.has(g.factor)).map((g) => groupText(g, lang, units)),
       medEffects: effects.map((e) => medEffectText(e, lang, units)),
       // Lab results that moved after a medication change.
       labEffects: labs.map((e) => labEffectText(e, lang, units)),
@@ -127,7 +134,7 @@ export const view = query({
       // Where that weather is for: the looked-up place name, else the location as they typed it.
       weatherPlace: weatherToday ? placeOf(user) : null,
       // The flare forecast: tomorrow's weather on the worse side of one of their weather patterns.
-      tomorrow: (await tomorrowMatches(ctx, userId, today)).map((m) => forecastLine(m, lang, units)),
+      tomorrow: matches.map((m) => forecastLine(m, lang, units)),
       hasLocation: !!user?.location?.trim(),
     };
   },
@@ -145,7 +152,7 @@ export const forModel = internalQuery({
     const flare = await tomorrowMatches(ctx, userId, today);
     return [
       patterns.length
-        ? `Patterns over the last ${LOOKBACK_DAYS} days (associations in their own logs, not proof of cause):\n${patterns.map((p) => `- ${patternText(p, "en", units)}`).join("\n")}`
+        ? `Patterns over the last ${LOOKBACK_DAYS} days (associations in their own logs, not proof of cause):\n${groupPatterns(patterns).map((g) => `- ${groupText(g, "en", units)}`).join("\n")}\n("Early sign" means fewer than ${EARLY_DAYS} days behind it.)`
         : `No clear patterns yet in the last ${LOOKBACK_DAYS} days (needs about 10 days with both a symptom score and the factor).`,
       effects.length
         ? `Before and after medication changes (other things may have changed too):\n${effects.map((e) => `- ${medEffectText(e, "en", units)}`).join("\n")}`
