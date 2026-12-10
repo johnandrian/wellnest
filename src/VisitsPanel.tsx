@@ -15,6 +15,7 @@ import { Enter, SwapIcon } from "./Motion";
 import { Icon } from "./Icon";
 import { SegmentTabs } from "./SegmentTabs";
 import { AddQuestion, QuestionList } from "./QuestionList";
+import type { HubTab } from "./HubPanel";
 import { confirmAsk, errorText, showToast } from "./feedback";
 import { formatDateTime } from "./format";
 import { DateField, TimeField, dayString, timeString } from "./DateTimeField";
@@ -70,7 +71,21 @@ function useAutosave(value: string, saved: string, save: (v: string) => Promise<
 // `onPrepare`: "Make a visit summary" for this appointment (attached to it when it's one of the user's own).
 type Prepare = (visit: { id?: string; title: string }) => void;
 
-function VisitCard({ item, s, onPrepare }: { item: Item; s: Strings; onPrepare: Prepare }) {
+// After the visit, under one question: what was said, saved as you type.
+function AnswerRow({ id, index, question, saved, s, fail }: { id: Id<"visits">; index: number; question: string; saved: string; s: Strings; fail: (e: unknown) => void }) {
+  const answer = useMutation(api.questions.answer);
+  const [text, setText] = useState(saved);
+  const save = useAutosave(text, saved, (v) => answer({ id, index, text: v }), fail);
+  return (
+    <View style={styles.answer}>
+      <Text style={styles.answerQ}>{question}</Text>
+      <TextInput style={[styles.input, styles.multi]} value={text} onChangeText={setText} onBlur={save.flush} placeholder={s.visitAnswerPlaceholder} placeholderTextColor={colors.muted} accessibilityLabel={`${s.visitAnswerPlaceholder}: ${question}`} multiline />
+    </View>
+  );
+}
+
+// `onOpen`: another tool ("A medicine changed" opens Medications); `onFollowUp`: the add form, for the next visit.
+function VisitCard({ item, s, onPrepare, onOpen, onFollowUp }: { item: Item; s: Strings; onPrepare: Prepare; onOpen?: (tab: HubTab) => void; onFollowUp: () => void }) {
   const update = useMutation(api.visits.update);
   const setStatus = useMutation(api.visits.setStatus);
   const remove = useMutation(api.visits.remove);
@@ -170,6 +185,37 @@ function VisitCard({ item, s, onPrepare }: { item: Item; s: Strings; onPrepare: 
                 {suggesting ? <ActivityIndicator size="small" color={colors.primary} /> : <Icon name="suggest" size={16} color={colors.primary} />}
                 <Text style={styles.link}>{item.questions?.length ? s.visitNewQuestions : s.visitSuggestQuestions}</Text>
               </Tap>
+            </View>
+          )}
+          {isVisit && item.status === "done" && !!item.questions?.length && (
+            <View style={styles.questions}>
+              <Text style={styles.label}>{s.visitAnswers}</Text>
+              {item.questions.map((q, i) => (
+                <AnswerRow key={`${i}-${q}`} id={id} index={i} question={q} saved={item.answers[i] ?? ""} s={s} fail={fail} />
+              ))}
+            </View>
+          )}
+          {isVisit && item.status === "done" && (
+            <View style={styles.questions}>
+              <Text style={styles.label}>{s.visitChanged}</Text>
+              <View style={styles.chips}>
+                {onOpen && (
+                  <Tap style={styles.chip} onPress={() => onOpen("reminders")} accessibilityRole="button">
+                    <Ionicons name="medkit-outline" size={14} color={colors.primary} />
+                    <Text style={styles.chipText}>{s.visitChangedMed}</Text>
+                  </Tap>
+                )}
+                <Tap style={styles.chip} onPress={onFollowUp} accessibilityRole="button">
+                  <Ionicons name="calendar-outline" size={14} color={colors.primary} />
+                  <Text style={styles.chipText}>{s.visitChangedFollowUp}</Text>
+                </Tap>
+                {onOpen && (
+                  <Tap style={styles.chip} onPress={() => onOpen("care")} accessibilityRole="button">
+                    <Ionicons name="shield-checkmark-outline" size={14} color={colors.primary} />
+                    <Text style={styles.chipText}>{s.visitChangedPlan}</Text>
+                  </Tap>
+                )}
+              </View>
             </View>
           )}
           {isVisit && editing && (
@@ -330,7 +376,7 @@ function TeamSection({ s }: { s: Strings }) {
 }
 
 // `openPrep`: open on the Prep view (the dashboard's checklist button).
-export function VisitsPanel({ s, onPrepare, openPrep = false }: { s: Strings; onPrepare: Prepare; openPrep?: boolean }) {
+export function VisitsPanel({ s, onPrepare, onOpen, openPrep = false }: { s: Strings; onPrepare: Prepare; onOpen?: (tab: HubTab) => void; openPrep?: boolean }) {
   const [view, setView] = useState<"list" | "prep">(openPrep ? "prep" : "list");
   // Re-read "now" each time the tab opens; good enough for sorting upcoming vs past.
   const now = useMemo(() => Math.floor(Date.now() / 60_000) * 60_000, []);
@@ -340,6 +386,11 @@ export function VisitsPanel({ s, onPrepare, openPrep = false }: { s: Strings; on
   const [adding, setAdding] = useState(false);
   const [showPast, setShowPast] = useState(false);
   const [title, setTitle] = useState("");
+  // "Book the follow-up" from a past visit: the add form, with its title.
+  const followUp = (t: string) => {
+    setTitle(t);
+    setAdding(true);
+  };
   const [date, setDate] = useState(localDate());
   const [time, setTime] = useState("09:00");
   const [kind, setKind] = useState<Kind>("in_person");
@@ -388,7 +439,7 @@ export function VisitsPanel({ s, onPrepare, openPrep = false }: { s: Strings; on
       <Text style={styles.note}>{s.visitsIntro}</Text>
       <Text style={styles.sectionTitle}>{s.visitsUpcoming}</Text>
       {data?.upcoming.length === 0 && !adding && <Text style={styles.empty}>{s.visitsNone}</Text>}
-      {data?.upcoming.map((item) => <VisitCard key={item._id} item={item} s={s} onPrepare={onPrepare} />)}
+      {data?.upcoming.map((item) => <VisitCard key={item._id} item={item} s={s} onPrepare={onPrepare} onOpen={onOpen} onFollowUp={() => followUp(item.title)} />)}
 
       {adding ? (
         <View style={styles.form}>
@@ -455,7 +506,7 @@ export function VisitsPanel({ s, onPrepare, openPrep = false }: { s: Strings; on
           <Text style={styles.link}>{(showPast ? s.visitsHidePast : s.visitsShowPast).replace("{n}", String(data.past.length))}</Text>
         </Tap>
       )}
-      {showPast && data?.past.map((item) => <VisitCard key={item._id} item={item} s={s} onPrepare={onPrepare} />)}
+      {showPast && data?.past.map((item) => <VisitCard key={item._id} item={item} s={s} onPrepare={onPrepare} onOpen={onOpen} onFollowUp={() => followUp(item.title)} />)}
 
       <TeamSection s={s} />
       </Enter>
@@ -489,6 +540,8 @@ const styles = themed(() => ({
   action: { flexDirection: "row", alignItems: "center", gap: 4 },
   member: { flexDirection: "row", alignItems: "center", gap: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 15, padding: 10 },
   form: { gap: 8 },
+  answer: { gap: 4, marginBottom: 6 },
+  answerQ: { fontSize: 15, fontWeight: "600", color: colors.text },
   input: { color: colors.text, borderWidth: 1, borderColor: colors.inputBorder, backgroundColor: colors.surface, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8, fontSize: 15, minWidth: 0 },
   multi: { minHeight: 60, textAlignVertical: "top" },
   chips: { flexDirection: "row", gap: 6, flexWrap: "wrap" },

@@ -270,6 +270,7 @@ export const list = query({
         notes: r.notes ?? null,
         questions: r.questions ?? null,
         mine: r.mine ?? [],
+        answers: r.answers ?? [],
         checked: r.checked ?? [],
         joinUrl: null as string | null,
       })),
@@ -288,6 +289,7 @@ export const list = query({
         notes: null,
         questions: null as string[] | null,
         mine: [] as string[],
+        answers: [] as string[],
         checked: [] as string[],
         joinUrl: a.joinUrl ?? null,
       })),
@@ -320,7 +322,8 @@ export async function visitsText(ctx: QueryCtx, userId: Id<"users">, from: numbe
         `- ${day(r.startsAt)} ${r.title}${who ? ` with ${who.name}${who.role ? ` (${who.role})` : ""}` : ""}` +
         `${r.status !== "upcoming" ? ` [${r.status}]` : ""}${r.location ? `, ${r.location}` : ""}` +
         (r.prep ? `\n  To ask: ${r.prep.replace(/\s+/g, " ")}` : "") +
-        (r.notes ? `\n  Notes from the visit: ${r.notes.replace(/\s+/g, " ")}` : "")
+        (r.notes ? `\n  Notes from the visit: ${r.notes.replace(/\s+/g, " ")}` : "") +
+        (r.questions ?? []).map((q, i) => (r.answers?.[i] ? `\n  Asked: ${q} Answer: ${r.answers[i].replace(/\s+/g, " ")}` : "")).join("")
       );
     })
     .join("\n");

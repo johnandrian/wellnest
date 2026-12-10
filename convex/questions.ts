@@ -68,6 +68,9 @@ export const context = internalQuery({
     const text = [
       `Appointment: ${visit.title} (${visit.kind.replace("_", " ")}${clinician ? ` with ${clinician}` : ""}) on ${new Date(visit.startsAt).toISOString().slice(0, 10)}.`,
       last ? `Last visit: ${last.title} on ${new Date(last.startsAt).toISOString().slice(0, 10)}${last.notes ? `. Their notes from it: ${last.notes}` : ""}.` : `Records from the last ${DEFAULT_DAYS} days.`,
+      // What was asked last time and the answers, so a follow-up question can build on them.
+      last?.answers?.some(Boolean) &&
+        `Asked at the last visit: ${(last.questions ?? []).flatMap((q, i) => (last.answers?.[i] ? [`${q} Answer: ${last.answers[i]}`] : [])).join(" | ")}`,
       visit.prep && `Their own notes and questions for this visit (don't repeat these): ${visit.prep}`,
       visit.mine?.length && `Questions they wrote themselves, which stay on the list (don't repeat these): ${visit.mine.join(" | ")}`,
       facts.length && `Health facts: ${facts.join("; ")}`,
@@ -187,7 +190,7 @@ export const save = internalMutation({
     const before = new Set((visit.questions ?? []).filter((q) => !mine.includes(q)).map(key));
     const changed = suggested.length !== before.size || suggested.some((q) => !before.has(key(q)));
     const next = [...mine, ...suggested];
-    await ctx.db.patch(id, { questions: next });
+    await ctx.db.patch(id, { questions: next, answers: undefined });
     return { questions: next, changed };
   },
 });
@@ -208,6 +211,21 @@ export const add = mutation({
   },
 });
 
+// After the visit: what the clinician said to one question.
+export const answer = mutation({
+  args: { id: v.id("visits"), index: v.number(), text: v.string() },
+  handler: async (ctx, { id, index, text }) => {
+    const userId = await getAuthUserId(ctx);
+    const visit = await ctx.db.get(id);
+    if (!userId || !visit || visit.userId !== userId) throw new Error("Not found");
+    const count = visit.questions?.length ?? 0;
+    if (!Number.isInteger(index) || index < 0 || index >= count) throw new Error("That question isn't on the list.");
+    const answers = Array.from({ length: count }, (_, i) => visit.answers?.[i] ?? "");
+    answers[index] = text.trim().slice(0, 2000);
+    await ctx.db.patch(id, { answers: answers.some(Boolean) ? answers : undefined });
+  },
+});
+
 // Drop one suggestion the user doesn't want.
 export const remove = mutation({
   args: { id: v.id("visits"), index: v.number() },
@@ -218,7 +236,8 @@ export const remove = mutation({
     const gone = visit.questions?.[index];
     const questions = (visit.questions ?? []).filter((_, i) => i !== index);
     const mine = (visit.mine ?? []).filter((q) => q !== gone);
-    await ctx.db.patch(id, { questions: questions.length ? questions : undefined, mine: mine.length ? mine : undefined });
+    const answers = (visit.answers ?? []).filter((_, i) => i !== index);
+    await ctx.db.patch(id, { questions: questions.length ? questions : undefined, mine: mine.length ? mine : undefined, answers: answers.some(Boolean) ? answers : undefined });
   },
 });
 
@@ -232,6 +251,8 @@ export const move = mutation({
     const questions = [...(visit.questions ?? [])];
     if (!Number.isInteger(index) || index < 1 || index >= questions.length) return;
     [questions[index - 1], questions[index]] = [questions[index], questions[index - 1]];
-    await ctx.db.patch(id, { questions });
+    const answers = visit.answers && Array.from({ length: questions.length }, (_, i) => visit.answers?.[i] ?? "");
+    if (answers) [answers[index - 1], answers[index]] = [answers[index], answers[index - 1]];
+    await ctx.db.patch(id, { questions, ...(answers && { answers }) });
   },
 });

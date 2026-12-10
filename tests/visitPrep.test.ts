@@ -91,3 +91,26 @@ describe("your own questions", () => {
     expect((await get())!.mine).toBeUndefined();
   });
 });
+
+describe("after the visit", () => {
+  test("an answer under each question, kept with it when the list changes, and read by the model", async () => {
+    vi.setSystemTime(NOW);
+    const t = setup();
+    const { as, userId } = await createAppUser(t);
+    const id = await t.run((ctx) => ctx.db.insert("visits", { userId, title: "Check-up", kind: "in_person", startsAt: NOW - DAY, status: "done", questions: ["A?", "B?", "C?"] }));
+    await as.mutation(api.questions.answer, { id, index: 1, text: "  Yes, keep going. " });
+    await expect(as.mutation(api.questions.answer, { id, index: 3, text: "x" })).rejects.toThrow(/isn't on the list/);
+    const get = () => t.run((ctx) => ctx.db.get(id));
+    expect((await get())!.answers).toEqual(["", "Yes, keep going.", ""]);
+    // Moving B up takes its answer with it; removing A drops A's.
+    await as.mutation(api.questions.move, { id, index: 1 });
+    expect(await get()).toMatchObject({ questions: ["B?", "A?", "C?"], answers: ["Yes, keep going.", "", ""] });
+    await as.mutation(api.questions.remove, { id, index: 1 });
+    expect(await get()).toMatchObject({ questions: ["B?", "C?"], answers: ["Yes, keep going.", ""] });
+    const text = await t.query(internal.visits.textFor, { userId, from: NOW - 2 * DAY, to: NOW });
+    expect(text).toContain("Asked: B? Answer: Yes, keep going.");
+    // Clearing the only answer leaves none.
+    await as.mutation(api.questions.answer, { id, index: 0, text: "" });
+    expect((await get())!.answers).toBeUndefined();
+  });
+});
