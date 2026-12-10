@@ -105,3 +105,31 @@ describe("recent use", () => {
     expect(await as.query(api.medications.use, { id, now: NOW })).toEqual({ kind: "asNeeded", doses: 3, days: 2, of: 28 });
   });
 });
+
+describe("review fixes", () => {
+  test("days paused and resumed don't count as missed doses", async () => {
+    vi.setSystemTime(NOW - 20 * 24 * H);
+    const t = setup();
+    const { as } = await user(t);
+    const id = (await as.mutation(api.reminders.add, { name: "Metformin", schedule: { kind: "daily", times: ["08:00"] } })) as Id<"medications">;
+    vi.setSystemTime(NOW - 15 * 24 * H);
+    await as.mutation(api.medications.pause, { id });
+    vi.setSystemTime(NOW - 5 * 24 * H);
+    await as.mutation(api.medications.resume, { id });
+    vi.setSystemTime(NOW);
+    const use = await as.query(api.medications.use, { id, now: NOW });
+    // About 10 days of doses due (20 days less the 10 paused), none marked.
+    expect(use).toMatchObject({ kind: "scheduled", taken: 0 });
+    expect((use as { due: number }).due).toBeGreaterThanOrEqual(9);
+    expect((use as { due: number }).due).toBeLessThanOrEqual(11);
+  });
+
+  test("a dose two days ago still counts for a 72-hour gap", async () => {
+    const t = setup();
+    const { as } = await user(t);
+    const id = (await as.mutation(api.reminders.add, { name: "Pill", schedule: { kind: "asNeeded", minHours: 72 } })) as Id<"medications">;
+    const twoDaysAgo = await as.mutation(api.reminders.takeNow, { medicationId: id, at: NOW - 50 * H });
+    const [pill] = (await as.query(api.reminders.today, DAY))!.asNeeded;
+    expect(pill.recent).toEqual([twoDaysAgo]);
+  });
+});

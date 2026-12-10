@@ -44,4 +44,26 @@ describe("time zone", () => {
     expect(med.timeZone).toBe("America/New_York");
     expect(new Date(med.nextAt!).toISOString()).toBe("2026-11-03T13:00:00.000Z");
   });
+
+  test("a dose answered this morning moves with it, so it isn't shown or reminded again", async () => {
+    // 09:00 Monday in New York: the 08:00 dose was taken.
+    vi.setSystemTime(Date.parse("2026-11-02T14:00:00Z"));
+    const t = setup();
+    const { as } = await createAppUser(t);
+    await as.mutation(api.chat.setTimeZone, { timeZone: "America/New_York", utcOffsetMin: -300 });
+    const id = (await as.mutation(api.reminders.add, { name: "Methotrexate", schedule: { kind: "daily", times: ["08:00"], weekdays: [1] } })) as Id<"medications">;
+    const nyDose = Date.parse("2026-11-02T13:00:00Z");
+    await t.run(async (ctx) => {
+      const med = (await ctx.db.get(id))!;
+      await ctx.db.insert("doseLogs", { userId: med.userId, medicationId: id, dueAt: nyDose, status: "taken" });
+    });
+    // Off to Los Angeles, where 08:00 today hasn't come yet.
+    await as.mutation(api.chat.setTimeZone, { timeZone: LA, utcOffsetMin: -480 });
+    const laDose = Date.parse("2026-11-02T16:00:00Z");
+    const logs = await t.run((ctx) => ctx.db.query("doseLogs").collect());
+    expect(logs.map((l) => l.dueAt)).toEqual([laDose]);
+    // The next reminder is next Monday, not 08:00 today in Los Angeles.
+    const med = (await t.run((ctx) => ctx.db.get(id)))!;
+    expect(new Date(med.nextAt!).toISOString()).toBe("2026-11-09T16:00:00.000Z");
+  });
 });

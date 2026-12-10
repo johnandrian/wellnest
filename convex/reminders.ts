@@ -19,6 +19,8 @@ import { alertCircle } from "./circle";
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A dose due within a minute of a course's end counts as past it ("every 12 hours for 1 day" is 2 reminders).
 const END_SLACK_MS = 60_000;
+// The app's skip reasons (src/TodayDoses.tsx) in words, for the model and reports.
+const SKIP_WORDS: Record<string, string> = { forgot: "forgot", sideEffects: "side effects", ranOut: "ran out", feltFine: "felt fine", doctor: "doctor's advice" };
 export const SNOOZE_MS = 15 * 60_000;
 // How far from a due time a dose can still be answered from the Today list (yesterday's late dose, tonight's early one).
 const ANSWER_WINDOW_MS = 2 * DAY_MS;
@@ -294,17 +296,18 @@ export const today = query({
       dose: string | null;
       taken: number[];
       reasons: (string | null)[]; // what each of today's doses was for, alongside `taken`
-      recent: number[]; // doses since the day before `from`, for "last taken" and the 24-hour count
+      recent: number[]; // doses since 3 days before `from`, for "last taken", the 24-hour count, and gaps up to 72 hours
       minHours: number | null;
       maxPerDay: number | null;
       pastReasons: string[]; // what earlier doses were for, most recent first, for one-tap picking
     }[] = [];
     for (const m of meds) {
       if (!isTimed(m.schedule)) {
-        // A day back from the start of today, so "last taken" and the 24-hour count see last night's doses.
+        // Three days back from the start of today, so "last taken" sees last night's doses and the longest gap
+        // allowed between doses (72 hours) can be checked.
         const logs = await ctx.db
           .query("doseLogs")
-          .withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id).gte("dueAt", from - DAY_MS).lt("dueAt", to))
+          .withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id).gte("dueAt", from - 3 * DAY_MS).lt("dueAt", to))
           .take(200);
         const taken = logs.filter((l) => l.status === "taken");
         const today = taken.filter((l) => l.dueAt >= from);
@@ -472,7 +475,7 @@ export async function medicationsText(ctx: QueryCtx, userId: Id<"users">, now: n
     const why = (status: "taken" | "skipped") => {
       const counts = new Map<string, number>();
       for (const l of logs) if (l.status === status && l.reason) counts.set(l.reason, (counts.get(l.reason) ?? 0) + 1);
-      return [...counts].map(([r, n]) => `${r} ${n}`).join(", ");
+      return [...counts].map(([r, n]) => `${SKIP_WORDS[r] ?? r} ${n}`).join(", ");
     };
     const usedDays = new Set(logs.filter((l) => l.status === "taken").map((l) => localParts(l.dueAt, m.timeZone, m.utcOffsetMin).date)).size;
     const since = new Date(m._creationTime).toISOString().slice(0, 10);

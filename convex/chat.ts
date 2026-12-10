@@ -6,7 +6,7 @@ import { mutation, MutationCtx, query } from "./_generated/server";
 import { DAILY_LIMIT, enqueueUserMessage } from "./pipeline";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { isTimed, nextDue } from "./lib/reminders";
+import { isTimed, localParts, nextDue, zonedTime } from "./lib/reminders";
 import { language } from "./lib/language";
 import { refreshSoon } from "./weather";
 import { chatMessages, currentChatKey } from "./lib/chats";
@@ -212,16 +212,42 @@ export const setTimeZone = mutation({
 
 // Medications follow the person's time zone: ones added before the app knew it (on UTC, from Telegram) and ones on the
 // zone they just left keep their clock times ("8:00 AM") in the new zone, and the next reminder moves with them.
+const DAY_MS = 86_400_000;
+
 export async function moveMedications(ctx: MutationCtx, userId: Id<"users">, from: string, timeZone: string, utcOffsetMin: number) {
   const meds = await ctx.db.query("medications").withIndex("by_user_and_active", (q) => q.eq("userId", userId)).take(100);
   for (const m of meds) {
     if (m.timeZone !== from && m.timeZone !== "UTC") continue;
     const patch: Partial<Doc<"medications">> = { timeZone, utcOffsetMin };
     if (m.active && isTimed(m.schedule) && m.schedule.kind === "daily") {
+      // The last two days' answers move with their doses: the 8 AM dose answered this morning is still the 8 AM dose
+      // in the new zone, so it doesn't show again as unanswered or remind a second time.
+      const now = Date.now();
+      const logs = await ctx.db
+        .query("doseLogs")
+        .withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id).gte("dueAt", now - 2 * DAY_MS))
+        .take(100);
+      const taken = new Set(logs.map((l) => l.dueAt));
+      for (const l of logs) {
+        const { date, time } = localParts(l.dueAt, m.timeZone, m.utcOffsetMin);
+        const [y, mo, d] = date.split("-").map(Number);
+        const dueAt = zonedTime(y, mo - 1, d, time, timeZone, utcOffsetMin);
+        if (dueAt === l.dueAt || taken.has(dueAt)) continue;
+        taken.delete(l.dueAt);
+        taken.add(dueAt);
+        await ctx.db.patch(l._id, { dueAt });
+      }
       if (m.jobId) await ctx.scheduler.cancel(m.jobId);
-      const at = nextDue(m.schedule, Date.now(), timeZone, utcOffsetMin);
-      patch.nextAt = at;
-      patch.jobId = await ctx.scheduler.runAt(at, internal.reminders.fire, { id: m._id, dueAt: at });
+      let at = nextDue(m.schedule, now, timeZone, utcOffsetMin);
+      for (let i = 0; i < 20 && taken.has(at); i++) at = nextDue(m.schedule, at, timeZone, utcOffsetMin);
+      // A course that ends before the next dose gets no more reminders.
+      if (m.endsAt !== undefined && at > m.endsAt) {
+        patch.nextAt = undefined;
+        patch.jobId = undefined;
+      } else {
+        patch.nextAt = at;
+        patch.jobId = await ctx.scheduler.runAt(at, internal.reminders.fire, { id: m._id, dueAt: at });
+      }
     }
     await ctx.db.patch(m._id, patch);
   }

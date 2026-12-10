@@ -3,7 +3,7 @@
 // with "Took one" and what was taken today. Answers can be changed; an as-needed dose can be removed with Undo.
 // As needed: when the last one was, a check before one too soon or one too many (the medication's limits), and
 // "What for?" after it's logged. A skipped dose asks why. Both reasons feed patterns and visit prep.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, TextInput, View } from "react-native";
 import { useMutation, useQuery } from "convex/react";
 import { Ionicons } from "@expo/vector-icons";
@@ -37,6 +37,12 @@ export function TodayDoses({ s, compact }: { s: Strings; compact?: boolean }) {
   const setReason = useMutation(api.reminders.setReason);
   const isHidden = useHidden();
   const [error, setError] = useState<string | null>(null);
+  // Redrawn every minute, so "OK again after" and the 24-hour count stay current on a screen left open.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 60_000);
+    return () => clearInterval(t);
+  }, []);
   const now = Date.now();
 
   if (today === undefined) return <ActivityIndicator color={colors.primary} />;
@@ -54,6 +60,7 @@ export function TodayDoses({ s, compact }: { s: Strings; compact?: boolean }) {
   // "Last one at 9:40 AM", "yesterday at 10:15 PM".
   const when = (at: number) => (at < dayStart(now) ? s.prnYesterday : s.prnAtTime).replace("{time}", formatTime(at, s));
   const takeOne = async (m: NonNullable<typeof today>["asNeeded"][number]) => {
+    const now = Date.now();
     const last = m.recent.length ? Math.max(...m.recent) : null;
     const in24 = m.recent.filter((at) => at > now - 24 * HOUR_MS).length;
     if (m.minHours && last !== null && now - last < m.minHours * HOUR_MS) {

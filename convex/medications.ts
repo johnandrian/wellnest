@@ -300,7 +300,18 @@ export async function recentUse(ctx: QueryCtx, m: Doc<"medications">, now: numbe
   }
   const from = Math.max(m._creationTime, now - RATE_DAYS * DAY_MS);
   const end = Math.min(now - GRACE_MS, m.stoppedAt ?? Infinity, m.pausedAt ?? Infinity);
-  const due = end > from ? dueTimes(m.schedule, from, end, m.timeZone, m.utcOffsetMin, 400) : [];
+  // Doses due while it was paused (and since resumed) weren't missed.
+  const events = (await ctx.db.query("medicationEvents").withIndex("by_medication", (q) => q.eq("medicationId", m._id)).take(200)).sort((x, y) => x.at - y.at);
+  const paused: [number, number][] = [];
+  let start: number | null = null;
+  for (const e of events) {
+    if (e.kind === "paused" || e.kind === "stopped") start ??= e.at;
+    else if ((e.kind === "resumed" || e.kind === "started") && start !== null) {
+      paused.push([start, e.at]);
+      start = null;
+    }
+  }
+  const due = (end > from ? dueTimes(m.schedule, from, end, m.timeZone, m.utcOffsetMin, 400) : []).filter((at) => !paused.some(([a, b]) => at >= a && at < b));
   if (!due.length) return null;
   const logs = await ctx.db
     .query("doseLogs")
