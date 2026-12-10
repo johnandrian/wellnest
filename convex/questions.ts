@@ -4,9 +4,9 @@
 import { v } from "convex/values";
 import { unitsOf } from "./lib/units";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { action, ActionCtx, internalAction, internalMutation, internalQuery, mutation } from "./_generated/server";
+import { action, ActionCtx, internalAction, internalMutation, internalQuery, mutation, query, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { Id } from "./_generated/dataModel";
+import { Doc, Id } from "./_generated/dataModel";
 import { complete, CORE_MODEL } from "./lib/cortex";
 import { journalText } from "./lib/journal";
 import { painAsEntries, trackersText } from "./lib/trackers";
@@ -15,6 +15,7 @@ import { groupText, labEffectText, medEffectText } from "./lib/insightsText";
 import { LANGUAGES, langOf } from "./lib/language";
 import { localToday } from "./journal";
 import { gatherInputs, labPoints, medChanges } from "./insights";
+import { recentUse } from "./medications";
 
 const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 60;
@@ -27,6 +28,19 @@ const PROMPT = `You help a patient get ready for a medical appointment. From the
 - Never diagnose or suggest a treatment yourself. Don't repeat questions already in their own notes.
 - Reply with only a JSON array of strings.`;
 
+// The visit before this one that took place: with the same clinician when there's one, so a blood draw last week
+// isn't "the last visit" for a specialist seen a month ago.
+async function lastVisit(ctx: QueryCtx, visit: Doc<"visits">) {
+  const done = (
+    await ctx.db
+      .query("visits")
+      .withIndex("by_user_and_start", (q) => q.eq("userId", visit.userId).lt("startsAt", visit.startsAt))
+      .order("desc")
+      .take(20)
+  ).filter((r) => r.status === "done");
+  return (visit.clinicianId && done.find((r) => r.clinicianId === visit.clinicianId)) || done[0];
+}
+
 // What the questions are written from. null when the visit isn't the user's or is over.
 export const context = internalQuery({
   args: { id: v.id("visits"), userId: v.optional(v.id("users")) },
@@ -35,13 +49,7 @@ export const context = internalQuery({
     if (!visit || (userId && visit.userId !== userId) || visit.status !== "upcoming") return null;
     const user = await ctx.db.get(visit.userId);
     const today = localToday(user);
-    const last = (
-      await ctx.db
-        .query("visits")
-        .withIndex("by_user_and_start", (q) => q.eq("userId", visit.userId).lt("startsAt", visit.startsAt))
-        .order("desc")
-        .take(20)
-    ).find((r) => r.status === "done");
+    const last = await lastVisit(ctx, visit);
     // Since the last visit (up to MAX_DAYS before this one), and always at least the last two weeks.
     const sinceMs = last ? Math.max(last.startsAt, visit.startsAt - MAX_DAYS * DAY_MS) : visit.startsAt - DEFAULT_DAYS * DAY_MS;
     const sinceDate = new Date(sinceMs).toISOString().slice(0, 10);
@@ -74,6 +82,44 @@ export const context = internalQuery({
       .filter(Boolean)
       .join("\n\n");
     return { userId: visit.userId, language: LANGUAGES[langOf(user)].english, text };
+  },
+});
+
+// Visits → Prep's "Since your last visit": what changed, worked out from the logs, and what the checklist can tick by
+// itself (days logged this week, a visit summary made for this appointment). `now` comes from the app.
+export const since = query({
+  args: { id: v.id("visits"), now: v.number() },
+  handler: async (ctx, { id, now }) => {
+    const userId = await getAuthUserId(ctx);
+    const visit = await ctx.db.get(id);
+    if (!userId || !visit || visit.userId !== userId) return null;
+    const user = await ctx.db.get(userId);
+    const today = localToday(user, now);
+    const last = await lastVisit(ctx, visit);
+    // Since the last visit, at most MAX_DAYS back, else the last DEFAULT_DAYS.
+    const from = shiftDate(today, -(last ? Math.min(MAX_DAYS, Math.max(1, Math.round((now - last.startsAt) / DAY_MS))) : DEFAULT_DAYS));
+    const input = await gatherInputs(ctx, userId, shiftDate(today, -(MAX_DAYS + 14)), today);
+    // Any check-in, symptom, or tracker entry counts as a day logged.
+    const week = shiftDate(today, -6);
+    const logged = new Set([...input.entries, ...input.trackers, ...input.daily].map((x) => x.date).filter((d) => d >= week)).size;
+    const meds = (await ctx.db.query("medications").withIndex("by_user_and_active", (q) => q.eq("userId", userId)).take(100)).filter((m) => m.active);
+    const use = [];
+    for (const m of meds) {
+      const u = await recentUse(ctx, m, now);
+      if (u) use.push({ name: m.name, ...u });
+    }
+    const recent = sliceInputs(input, from);
+    const [group] = groupPatterns(findPatterns(recent, dateList(from, today), 12));
+    const summaries = await ctx.db.query("visitSummaries").withIndex("by_user", (q) => q.eq("userId", userId)).order("desc").take(50);
+    return {
+      from,
+      last: last ? { title: last.title, startsAt: last.startsAt } : null,
+      logged,
+      changes: (await medChanges(ctx, userId, from)).map(({ name, kind, date }) => ({ name, kind, date })).sort((a, b) => (a.date < b.date ? 1 : -1)),
+      use,
+      pattern: group ? groupText(group, langOf(user), unitsOf(user)) : null,
+      summary: summaries.some((r) => r.visitId === id && r.status === "ready"),
+    };
   },
 });
 

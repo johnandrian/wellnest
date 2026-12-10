@@ -248,12 +248,13 @@ export function seedDemo(db: MemoryDb, now: number, lang: Lang): string {
   const rheum = db.seed("careTeam", { userId, name: c.team.rheum, role: c.roles.rheum, phone: "+1 503 555 0199", clinic: c.team.clinic }, started);
   const pt = db.seed("careTeam", { userId, name: c.team.pt, role: c.roles.pt, phone: "+1 503 555 0174", clinic: c.team.ptClinic }, started);
   const pcp = db.seed("careTeam", { userId, name: c.team.pcp, role: c.roles.pcp, phone: "+1 503 555 0123", clinic: c.team.pcpClinic }, started);
-  const visit = (title: string, startsAt: number, clinicianId: string, extra: Record<string, unknown>) =>
-    db.seed("visits", { userId, title, kind: "in_person", startsAt, clinicianId, ...extra }, Math.min(startsAt, now) - 7 * DAY);
+  const visit = (title: string, startsAt: number, clinicianId: string | null, extra: Record<string, unknown>) =>
+    db.seed("visits", { userId, title, kind: "in_person", startsAt, ...(clinicianId && { clinicianId }), ...extra }, Math.min(startsAt, now) - 7 * DAY);
   visit(c.visits.rheum, at(now, 3, 10, 30), rheum, { status: "upcoming", location: c.team.clinic, questions: c.questions, checked: [] });
   visit(c.visits.pt, at(now, 9, 16), pt, { status: "upcoming", location: c.team.ptClinic, prep: c.visits.ptPrep });
   const pastRheum = visit(c.visits.rheum, dayAt(story.med, 10, 30), rheum, { status: "done", location: c.team.clinic, notes: c.visits.rheumNotes });
-  visit(c.visits.labs, at(now, -1, 8, 15), rheum, { status: "done", notes: c.visits.labsNotes });
+  // A blood draw, not a visit with the rheumatologist, so the check-up's "since your last visit" goes back to the dose change.
+  visit(c.visits.labs, at(now, -1, 8, 15), null, { status: "done", notes: c.visits.labsNotes });
   visit(c.visits.physical, at(now, -60, 9), pcp, { status: "done", notes: c.visits.physicalNotes });
 
   // ---------- Records: two blood tests and the letter about the dose change ----------
