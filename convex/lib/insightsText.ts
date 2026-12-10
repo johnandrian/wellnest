@@ -61,6 +61,7 @@ const FACTORS: Record<Lang, Record<FactorKey, { below?: string; atLeast?: string
     rain: { yes: "rain" },
     aqi: { below: "air quality index under {t}", atLeast: "air quality index of {t}+" },
     pollen: { below: "pollen under {t}", atLeast: "pollen of {t}+ grains/m³" },
+    missedDose: { yes: "a missed dose that day or the day before" },
   },
   es: {
     sleepHours: { below: "menos de {t} h de sueño", atLeast: "{t} h de sueño o más" },
@@ -87,6 +88,7 @@ const FACTORS: Record<Lang, Record<FactorKey, { below?: string; atLeast?: string
     rain: { yes: "lluvia" },
     aqi: { below: "índice de calidad del aire menor de {t}", atLeast: "índice de calidad del aire de {t} o más" },
     pollen: { below: "polen menor de {t}", atLeast: "polen de {t} granos/m³ o más" },
+    missedDose: { yes: "una dosis olvidada ese día o el anterior" },
   },
   el: {
     sleepHours: { below: "λιγότερο από {t} ώρες ύπνο", atLeast: "{t} ώρες ύπνο ή περισσότερο" },
@@ -113,6 +115,7 @@ const FACTORS: Record<Lang, Record<FactorKey, { below?: string; atLeast?: string
     rain: { yes: "βροχή" },
     aqi: { below: "δείκτη ποιότητας αέρα κάτω από {t}", atLeast: "δείκτη ποιότητας αέρα {t}+" },
     pollen: { below: "γύρη κάτω από {t}", atLeast: "γύρη {t}+ κόκκους/m³" },
+    missedDose: { yes: "χαμένη δόση την ίδια ή την προηγούμενη μέρα" },
   },
   zh: {
     sleepHours: { below: "睡眠不足 {t} 小时", atLeast: "睡眠 {t} 小时或以上" },
@@ -139,6 +142,7 @@ const FACTORS: Record<Lang, Record<FactorKey, { below?: string; atLeast?: string
     rain: { yes: "下雨" },
     aqi: { below: "空气质量指数低于 {t}", atLeast: "空气质量指数 {t} 或以上" },
     pollen: { below: "花粉低于 {t}", atLeast: "花粉 {t} 粒/立方米或以上" },
+    missedDose: { yes: "当天或前一天漏服了药" },
   },
 };
 
@@ -200,6 +204,14 @@ export function medEffectText(e: MedEffect, lang: Lang, units: Units = DEFAULT_U
   const before = outcomeValue(e.outcome, e.before, lang, units);
   const after = outcomeValue(e.outcome, e.after, lang, units);
   const d = shortDate(e.date, lang);
+  // A medication that takes weeks to work, changed too recently: no before and after yet, and not one per outcome.
+  if (e.early) {
+    const w = e.slowWeeks ?? 0;
+    if (lang === "es") return `${e.name} (${e.kind === "started" ? "empezado" : "dosis cambiada"} el ${d}): aún es pronto para saberlo. Suele tardar unas ${w} semanas en hacer efecto.`;
+    if (lang === "zh") return `${e.name}（${d} ${e.kind === "started" ? "开始服用" : "调整剂量"}）：现在判断还太早，通常需要约 ${w} 周才见效。`;
+    if (lang === "el") return `${e.name} (${e.kind === "started" ? "έναρξη" : "αλλαγή δόσης"} ${d}): είναι νωρίς ακόμα. Συνήθως χρειάζεται περίπου ${w} εβδομάδες για να δράσει.`;
+    return `${e.name} (${e.kind === "started" ? "started" : "dose changed"} ${d}): too early to tell. It usually takes about ${w} weeks to work.`;
+  }
   // Weight is never called better or worse.
   const verdict = (better: string, worse: string, open: string, close: string) => (e.better === undefined ? "" : `${open}${e.better ? better : worse}${close}`);
   if (lang === "es") {

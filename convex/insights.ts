@@ -6,7 +6,7 @@ import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { internalQuery, query, QueryCtx } from "./_generated/server";
 import { Doc, Id } from "./_generated/dataModel";
-import { CHART_METRICS, ChartMetric, chartMarks, chartSeries, Chart, dateList, EARLY_DAYS, findPatterns, forecastMatches, groupPatterns, ForecastMatch, Inputs, labEffects, LabPoint, MedChange, medEffects, shiftDate, sliceInputs, WEATHER_FACTORS } from "./lib/insights";
+import { CHART_METRICS, ChartMetric, chartMarks, chartSeries, Chart, dateList, EARLY_DAYS, findPatterns, forecastMatches, groupPatterns, ForecastMatch, Inputs, labEffects, LabPoint, MedChange, medEffects, shiftDate, sliceInputs, slowWeeksFor, WEATHER_FACTORS } from "./lib/insights";
 import { chartName, forecastLine, groupText, labEffectText, medEffectText, weatherLine } from "./lib/insightsText";
 import { isDate } from "./lib/health";
 import { Lang, langOf } from "./lib/language";
@@ -18,6 +18,7 @@ import { weatherSince } from "./weather";
 import { parseCoords } from "./lib/places";
 import { unitsOf } from "./lib/units";
 import { withLoggedPeriods } from "./lib/trackers";
+import { doseDays } from "./medications";
 
 export const LOOKBACK_DAYS = 90;
 const MED_LOOKBACK_DAYS = 120;
@@ -42,6 +43,7 @@ export async function gatherInputs(ctx: QueryCtx, userId: Id<"users">, from: str
       trackers,
     ),
     weather: await weatherSince(ctx, userId, from, to),
+    doses: await doseDays(ctx, userId, from, to),
   };
 }
 
@@ -61,11 +63,11 @@ export async function medChanges(ctx: QueryCtx, userId: Id<"users">, from: strin
     const med = meds.get(e.medicationId);
     if (!med || (e.kind !== "started" && e.kind !== "dose_changed")) continue;
     if (e.kind === "started") started.add(med._id);
-    out.push({ name: med.name, kind: e.kind, date: localDate(e.at), note: e.note });
+    out.push({ name: med.name, kind: e.kind, date: localDate(e.at), note: e.note, slowWeeks: slowWeeksFor(med.name, med.genericName) });
   }
   // Medications added before their history was kept have no "started" event; their creation date stands in.
   for (const med of meds.values()) {
-    if (!started.has(med._id) && localDate(med._creationTime) >= from) out.push({ name: med.name, kind: "started", date: localDate(med._creationTime) });
+    if (!started.has(med._id) && localDate(med._creationTime) >= from) out.push({ name: med.name, kind: "started", date: localDate(med._creationTime), slowWeeks: slowWeeksFor(med.name, med.genericName) });
   }
   return out.filter((c) => c.date >= from);
 }
@@ -127,7 +129,8 @@ export const view = query({
       patterns: groups.map((g) => groupText(g, lang, units)),
       // The same, less the causes tomorrow's heads-up already names, for the dashboard.
       fresh: groups.filter((g) => !forecast.has(g.factor)).map((g) => groupText(g, lang, units)),
-      medEffects: effects.map((e) => medEffectText(e, lang, units)),
+      // A slow medication that's too early to tell says so once, not once per outcome.
+      medEffects: [...new Set(effects.map((e) => medEffectText(e, lang, units)))],
       // Lab results that moved after a medication change.
       labEffects: labs.map((e) => labEffectText(e, lang, units)),
       weather: weatherToday ? weatherLine(weatherToday, lang, units) : null,
@@ -155,7 +158,7 @@ export const forModel = internalQuery({
         ? `Patterns over the last ${LOOKBACK_DAYS} days (associations in their own logs, not proof of cause):\n${groupPatterns(patterns).map((g) => `- ${groupText(g, "en", units)}`).join("\n")}\n("Early sign" means fewer than ${EARLY_DAYS} days behind it.)`
         : `No clear patterns yet in the last ${LOOKBACK_DAYS} days (needs about 10 days with both a symptom score and the factor).`,
       effects.length
-        ? `Before and after medication changes (other things may have changed too):\n${effects.map((e) => `- ${medEffectText(e, "en", units)}`).join("\n")}`
+        ? `Before and after medication changes (other things may have changed too):\n${[...new Set(effects.map((e) => `- ${medEffectText(e, "en", units)}`))].join("\n")}`
         : "",
       labs.length
         ? `Lab results before and after medication changes (from their uploaded reports; a few results, so a hint, not proof):\n${labs.map((e) => `- ${labEffectText(e, "en", units)}`).join("\n")}`

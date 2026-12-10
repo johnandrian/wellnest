@@ -321,6 +321,35 @@ export async function recentUse(ctx: QueryCtx, m: Doc<"medications">, now: numbe
   return { kind: "scheduled" as const, taken: Math.min(taken, due.length), due: due.length, of: RATE_DAYS };
 }
 
+// Days with scheduled doses from `from` up to (not including) `to`, and whether any was missed: skipped, or never
+// marked. `to` is left out because its doses may not be due yet. For patterns (convex/lib/insights.ts).
+export async function doseDays(ctx: QueryCtx, userId: Id<"users">, from: string, to: string): Promise<{ date: string; missed: boolean }[]> {
+  const meds = await ctx.db.query("medications").withIndex("by_user_and_active", (q) => q.eq("userId", userId)).take(100);
+  // A day either side of the range in UTC, then cut to each medication's own local dates.
+  const start = Date.parse(`${from}T00:00:00Z`) - DAY_MS;
+  const stop = Date.parse(`${to}T00:00:00Z`) + DAY_MS;
+  const days = new Map<string, boolean>();
+  for (const m of meds) {
+    if (!isTimed(m.schedule)) continue;
+    const begin = Math.max(m._creationTime, start);
+    const end = Math.min(stop, m.stoppedAt ?? Infinity, m.pausedAt ?? Infinity);
+    if (end <= begin) continue;
+    const due = dueTimes(m.schedule, begin, end, m.timeZone, m.utcOffsetMin, 1000);
+    if (!due.length) continue;
+    const logs = await ctx.db
+      .query("doseLogs")
+      .withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id).gte("dueAt", due[0]).lte("dueAt", due.at(-1)!))
+      .take(1000);
+    const taken = new Set(logs.filter((l) => l.status === "taken").map((l) => l.dueAt));
+    for (const at of due) {
+      const date = localParts(at, m.timeZone, m.utcOffsetMin).date;
+      if (date < from || date >= to) continue;
+      days.set(date, (days.get(date) ?? false) || !taken.has(at));
+    }
+  }
+  return [...days].map(([date, missed]) => ({ date, missed })).sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
 export const use = query({
   args: { id: v.id("medications"), now: v.number() },
   handler: async (ctx, { id, now }) => {

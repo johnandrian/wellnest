@@ -66,7 +66,7 @@ export const context = internalQuery({
       journalText([...recent.entries, ...painAsEntries(recent.trackers)], recent.health, recent.daily),
       trackersText(recent.trackers, user?.peakFlowBest),
       ...findPatterns(recent, dateList(from, today)).map((p) => `Pattern: ${patternText(p, "en", unitsOf(user))}`),
-      ...medEffects(input, changes, dateList(shiftDate(from, -14), today), today).map((e) => `Medication before/after: ${medEffectText(e, "en", unitsOf(user))}`),
+      ...new Set(medEffects(input, changes, dateList(shiftDate(from, -14), today), today).map((e) => `Medication before/after: ${medEffectText(e, "en", unitsOf(user))}`)),
       ...labEffects(await labPoints(ctx, visit.userId, shiftDate(today, -365 - 180)), await medChanges(ctx, visit.userId, shiftDate(today, -365))).map(
         (e) => `Lab result before/after a medication change: ${labEffectText(e, "en", unitsOf(user))}`,
       ),

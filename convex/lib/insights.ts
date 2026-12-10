@@ -21,7 +21,7 @@ export type Outcome = { key: OutcomeKey; worse: "high" | "low" | "none"; min: nu
 export const FACTOR_KEYS = [
   "sleepHours", "sleepQuality", "steps", "restingHeartRate", "hrv", "period", "weightGain", "glucose", "fever",
   "caffeine", "alcohol", "dairy", "gluten", "sugar", "spicy", "fried", "lateMeal", "skippedMeal",
-  "tempMax", "humidity", "pressureDrop", "rain", "aqi", "pollen",
+  "tempMax", "humidity", "pressureDrop", "rain", "aqi", "pollen", "missedDose",
 ] as const;
 export type FactorKey = (typeof FACTOR_KEYS)[number];
 type Factor = { key: FactorKey; values: Series; lag: 0 | 1; binary?: boolean; step: number };
@@ -32,7 +32,11 @@ export type Inputs = {
   daily: DailyLog[];
   health: HealthDay[];
   weather: WeatherDay[];
+  // Days with scheduled doses, and whether one was missed (skipped or never answered). As-needed doses aren't here:
+  // they're taken because a day is bad, so they'd only echo the outcome back.
+  doses?: DoseDay[];
 };
+export type DoseDay = { date: string; missed: boolean };
 
 const MIN_PAIRS = 10; // days with both numbers before a pattern counts
 const MIN_GROUP = 4; // days on each side
@@ -57,7 +61,7 @@ export function shiftDate(date: string, days: number) {
 // The same records from `from` on.
 export function sliceInputs(input: Inputs, from: string): Inputs {
   const keep = <T extends { date: string }>(xs: T[]) => xs.filter((x) => x.date >= from);
-  return { entries: keep(input.entries), trackers: keep(input.trackers), daily: keep(input.daily), health: keep(input.health), weather: keep(input.weather) };
+  return { entries: keep(input.entries), trackers: keep(input.trackers), daily: keep(input.daily), health: keep(input.health), weather: keep(input.weather), doses: input.doses && keep(input.doses) };
 }
 
 export function dateList(from: string, to: string): string[] {
@@ -215,7 +219,14 @@ function factors(input: Inputs): Factor[] {
     { key: "rain", values: weather((w) => (w.precip === undefined ? undefined : w.precip >= 1 ? 1 : 0)), lag: 0, binary: true, step: 1 },
     { key: "aqi", values: weather((w) => w.aqi), lag: 0, step: 5 },
     { key: "pollen", values: weather((w) => w.pollen), lag: 0, step: 5 },
+    // A missed dose that day or the day before (a medication's effect can lag a day).
+    { key: "missedDose", values: missedSeries(input.doses ?? []), lag: 0, binary: true, step: 1 },
   ];
+}
+
+function missedSeries(days: DoseDay[]): Series {
+  const missed = new Set(days.filter((d) => d.missed).map((d) => d.date));
+  return new Map(days.map((d) => [d.date, missed.has(d.date) || missed.has(shiftDate(d.date, -1)) ? 1 : 0]));
 }
 
 // A pattern: on days on the `side` of `threshold` (or "yes" days for a yes/no factor), the outcome was worse.
@@ -320,9 +331,27 @@ export function forecastMatches(patterns: Pattern[], weather: WeatherDay[], date
 
 // ---------- Medications: before and after ----------
 
-export type MedChange = { name: string; kind: "started" | "dose_changed"; date: string; note?: string };
-// `better` is left out for weight, which has no good or bad direction.
-export type MedEffect = MedChange & { outcome: OutcomeKey; before: number; after: number; better?: boolean; days: number };
+export type MedChange = { name: string; kind: "started" | "dose_changed"; date: string; note?: string; slowWeeks?: number };
+// `better` is left out for weight, which has no good or bad direction. `early`: a medication that takes weeks to work
+// (`slowWeeks`), started too recently to say whether it helped.
+export type MedEffect = MedChange & { outcome: OutcomeKey; before: number; after: number; better?: boolean; days: number; early?: boolean };
+
+// Medications that take weeks to work after starting or changing the dose (about how many), by generic or brand
+// name, so a before-and-after a week or two in isn't read as working or not.
+const SLOW_ACTING: Record<string, number> = {
+  methotrexate: 6, hydroxychloroquine: 12, plaquenil: 12, sulfasalazine: 12, leflunomide: 8, arava: 8,
+  adalimumab: 12, humira: 12, etanercept: 12, enbrel: 12,
+  sertraline: 6, zoloft: 6, fluoxetine: 6, prozac: 6, escitalopram: 6, lexapro: 6, citalopram: 6, celexa: 6, paroxetine: 6, paxil: 6,
+  duloxetine: 4, cymbalta: 4, venlafaxine: 4, effexor: 4, amitriptyline: 4, nortriptyline: 4,
+  levothyroxine: 6, synthroid: 6, lamotrigine: 6, lamictal: 6,
+};
+export function slowWeeksFor(...names: (string | undefined)[]): number | undefined {
+  for (const n of names) {
+    const words = n?.toLowerCase().match(/[a-z]+/g) ?? [];
+    for (const w of words) if (SLOW_ACTING[w]) return SLOW_ACTING[w];
+  }
+  return undefined;
+}
 
 const WINDOW = 14;
 const MIN_SIDE = 4;
@@ -343,7 +372,9 @@ export function medEffects(input: Inputs, changes: MedChange[], dates: string[],
       if (before.length < MIN_SIDE || after.length < MIN_SIDE) continue;
       const gap = mean(after) - mean(before);
       if (Math.abs(gap) < o.min) continue;
-      out.push({ ...c, outcome: o.key, before: r1(mean(before)), after: r1(mean(after)), ...(o.worse !== "none" && { better: o.worse === "high" ? gap < 0 : gap > 0 }), days: after.length });
+      // Only after a start: a dose change on a medication already working tends to show sooner.
+      const early = c.kind === "started" && !!c.slowWeeks && shiftDate(c.date, c.slowWeeks * 7) > today;
+      out.push({ ...c, outcome: o.key, before: r1(mean(before)), after: r1(mean(after)), ...(o.worse !== "none" && { better: o.worse === "high" ? gap < 0 : gap > 0 }), days: after.length, ...(early && { early }) });
     }
   }
   return out.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
