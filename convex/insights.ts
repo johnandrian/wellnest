@@ -25,7 +25,9 @@ const MED_LOOKBACK_DAYS = 120;
 // Lab results come every few months, so their medication changes look back a year (and the results 6 months more).
 const LAB_LOOKBACK_DAYS = 365;
 
-export async function gatherInputs(ctx: QueryCtx, userId: Id<"users">, from: string, to: string): Promise<Inputs> {
+// `doses`: also the days with answered doses, for the missed-dose cause; only where patterns are looked for, so other
+// screens don't read every dose or re-run on each Taken tap.
+export async function gatherInputs(ctx: QueryCtx, userId: Id<"users">, from: string, to: string, opts: { doses?: boolean } = {}): Promise<Inputs> {
   const inRange = <T extends { date: string }>(xs: T[]) => xs.filter((x) => x.date >= from && x.date <= to);
   const trackers = inRange(await trackersSince(ctx, userId, from));
   return {
@@ -43,7 +45,7 @@ export async function gatherInputs(ctx: QueryCtx, userId: Id<"users">, from: str
       trackers,
     ),
     weather: await weatherSince(ctx, userId, from, to),
-    doses: await doseDays(ctx, userId, from, to),
+    ...(opts.doses && { doses: await doseDays(ctx, userId, from, to) }),
   };
 }
 
@@ -92,7 +94,7 @@ async function computed(ctx: QueryCtx, userId: Id<"users">, today: string) {
   const dates = dateList(from, today);
   // Medication changes look back further (and two weeks before the oldest one) than patterns do.
   const medFrom = shiftDate(today, -(MED_LOOKBACK_DAYS + 14));
-  const input = await gatherInputs(ctx, userId, medFrom, today);
+  const input = await gatherInputs(ctx, userId, medFrom, today, { doses: true });
   const labFrom = shiftDate(today, -LAB_LOOKBACK_DAYS);
   return {
     // More than are shown, so that patterns sharing a cause can come together (groupPatterns).

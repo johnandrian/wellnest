@@ -63,7 +63,7 @@ describe("missed doses", () => {
     expect(groupText(g, "en")).toBe("On days with a missed dose that day or the day before (8 days): pain 7/10 vs 3/10.");
   });
 
-  test("dose days: each local date with a scheduled dose, missed if any was skipped or never marked, today left out", async () => {
+  test("dose days: each local date with an answered scheduled dose, missed if one was skipped; unanswered days and today left out", async () => {
     // Added five days ago, at 8 AM UTC daily.
     vi.setSystemTime(Date.parse("2026-10-27T06:00:00Z"));
     const t = setup();
@@ -76,6 +76,7 @@ describe("missed doses", () => {
     await t.run(async (ctx) => {
       for (const d of ["2026-10-27", "2026-10-28", "2026-10-30"]) await ctx.db.insert("doseLogs", { userId, medicationId, dueAt: at(d), status: "taken" });
       await ctx.db.insert("doseLogs", { userId, medicationId, dueAt: at("2026-10-29"), status: "skipped" });
+      await ctx.db.insert("doseLogs", { userId, medicationId, dueAt: at(TODAY), status: "taken" });
     });
     const days = await t.run((ctx) => doseDays(ctx, userId, "2026-10-20", TODAY));
     expect(days).toEqual([
@@ -83,7 +84,6 @@ describe("missed doses", () => {
       { date: "2026-10-28", missed: false },
       { date: "2026-10-29", missed: true },
       { date: "2026-10-30", missed: false },
-      { date: "2026-10-31", missed: true },
     ]);
   });
 });
@@ -107,5 +107,14 @@ describe("medications that take weeks to work", () => {
     const [done] = medEffects(input2, [{ name: "Methotrexate", kind: "started", date: old, slowWeeks: 6 }], days, TODAY);
     expect(done.early).toBeUndefined();
     expect(medEffectText(done, "en")).toMatch(/^Pain since starting Methotrexate/);
+  });
+
+  test("too early to tell is one row per medication, after the clear results", () => {
+    const days = lastDays(80);
+    const recent = shiftDate(TODAY, -9);
+    const old = shiftDate(TODAY, -40);
+    const input = { ...empty(), trackers: days.map((d) => pain(d, d < old ? 8 : d < recent ? 5 : 2)), daily: days.map((d) => ({ date: d, energy: d < recent ? 2 : 4 })) };
+    const effects = medEffects(input, [{ name: "Sertraline", kind: "started", date: recent, slowWeeks: 6 }, { name: "Metformin", kind: "dose_changed", date: old }], days, TODAY);
+    expect(effects.map((e) => [e.name, !!e.early])).toEqual([["Metformin", false], ["Sertraline", true]]);
   });
 });

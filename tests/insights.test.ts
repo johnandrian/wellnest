@@ -254,7 +254,7 @@ describe("questions for an appointment", () => {
     expect(system.content).toContain("Write them in Spanish.");
     expect(user.content).toContain("Appointment: Neurology follow-up (in person)");
     expect(user.content).toContain("Their own notes and questions for this visit (don't repeat these): Bring the MRI");
-    expect(user.content).toContain("Pattern: Pain averaged 6/10 on days with humidity of 65% or more");
+    expect(user.content).toContain("Pattern: On days with humidity of 65% or more (10 days): pain 6/10 vs 2/10.");
     await as.mutation(api.questions.remove, { id, index: 0 });
     expect((await as.query(api.visits.list, { now: NOW }))!.upcoming[0].questions).toEqual(["¿Debo cambiar la dosis?"]);
   });

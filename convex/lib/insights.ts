@@ -292,19 +292,17 @@ export function findPatterns(input: Inputs, dates: string[], limit = 6, only?: r
 }
 
 // Patterns that share a cause, together: "on the 5 days with a drop in air pressure, pain, stiffness, and sleep were
-// worse" is one finding, not five. Strongest first; `days` is the most days any of them had on the worse side. A
-// cause with a cutoff (under 6.5 h of sleep) can land on a slightly different cutoff per outcome, since each splits
-// at its own median; the group keeps its strongest one's.
+// worse" is one finding, not five. Strongest first. A cause with a cutoff (under 6.5 h of sleep) can land on a
+// slightly different cutoff per outcome, since each splits at its own median; the group keeps its strongest one's,
+// and that one's day count (`days`), which also decides whether it's an early sign.
 export type PatternGroup = { factor: FactorKey; side: Pattern["side"]; threshold?: number; items: Pattern[]; days: number; effect: number };
 export function groupPatterns(patterns: Pattern[]): PatternGroup[] {
   const groups = new Map<string, PatternGroup>();
   for (const p of [...patterns].sort((a, b) => b.effect - a.effect)) {
     const key = `${p.factor}|${p.side}`;
     const g = groups.get(key);
-    if (g) {
-      g.items.push(p);
-      g.days = Math.max(g.days, p.worseDays);
-    } else groups.set(key, { factor: p.factor, side: p.side, threshold: p.threshold, items: [p], days: p.worseDays, effect: p.effect });
+    if (g) g.items.push(p);
+    else groups.set(key, { factor: p.factor, side: p.side, threshold: p.threshold, items: [p], days: p.worseDays, effect: p.effect });
   }
   return [...groups.values()];
 }
@@ -374,10 +372,13 @@ export function medEffects(input: Inputs, changes: MedChange[], dates: string[],
       if (Math.abs(gap) < o.min) continue;
       // Only after a start: a dose change on a medication already working tends to show sooner.
       const early = c.kind === "started" && !!c.slowWeeks && shiftDate(c.date, c.slowWeeks * 7) > today;
+      // Too early to tell is said once per medication, not once per measure.
+      if (early && out.some((e) => e.early && e.name === c.name && e.date === c.date)) continue;
       out.push({ ...c, outcome: o.key, before: r1(mean(before)), after: r1(mean(after)), ...(o.worse !== "none" && { better: o.worse === "high" ? gap < 0 : gap > 0 }), days: after.length, ...(early && { early }) });
     }
   }
-  return out.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+  // Clear results first (the weekly summary takes the first), then newest first.
+  return out.sort((a, b) => Number(!!a.early) - Number(!!b.early) || b.date.localeCompare(a.date)).slice(0, 8);
 }
 
 // ---------- Charts in chat ----------
