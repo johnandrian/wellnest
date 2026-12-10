@@ -5,7 +5,8 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { mutation, MutationCtx, query } from "./_generated/server";
 import { DAILY_LIMIT, enqueueUserMessage } from "./pipeline";
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import { isTimed, nextDue } from "./lib/reminders";
 import { language } from "./lib/language";
 import { refreshSoon } from "./weather";
 import { chatMessages, currentChatKey } from "./lib/chats";
@@ -205,8 +206,26 @@ export const setTimeZone = mutation({
     const offset = Math.max(-14 * 60, Math.min(14 * 60, Math.round(utcOffsetMin)));
     if (user?.timeZone === zone && user.utcOffsetMin === offset) return;
     await ctx.db.patch(userId, { timeZone: zone, utcOffsetMin: offset });
+    if ((user?.timeZone ?? "UTC") !== zone) await moveMedications(ctx, userId, user?.timeZone ?? "UTC", zone, offset);
   },
 });
+
+// Medications follow the person's time zone: ones added before the app knew it (on UTC, from Telegram) and ones on the
+// zone they just left keep their clock times ("8:00 AM") in the new zone, and the next reminder moves with them.
+export async function moveMedications(ctx: MutationCtx, userId: Id<"users">, from: string, timeZone: string, utcOffsetMin: number) {
+  const meds = await ctx.db.query("medications").withIndex("by_user_and_active", (q) => q.eq("userId", userId)).take(100);
+  for (const m of meds) {
+    if (m.timeZone !== from && m.timeZone !== "UTC") continue;
+    const patch: Partial<Doc<"medications">> = { timeZone, utcOffsetMin };
+    if (m.active && isTimed(m.schedule) && m.schedule.kind === "daily") {
+      if (m.jobId) await ctx.scheduler.cancel(m.jobId);
+      const at = nextDue(m.schedule, Date.now(), timeZone, utcOffsetMin);
+      patch.nextAt = at;
+      patch.jobId = await ctx.scheduler.runAt(at, internal.reminders.fire, { id: m._id, dueAt: at });
+    }
+    await ctx.db.patch(m._id, patch);
+  }
+}
 
 export const setLocation = mutation({
   args: { location: v.string() },

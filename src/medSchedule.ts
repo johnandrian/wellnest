@@ -1,5 +1,6 @@
 // A medication's schedule in the app's language, and the local day's bounds the dose queries need.
 import type { Strings } from "./i18n";
+import { formatClock } from "./format";
 
 export type Rule =
   | { kind: "daily"; times: string[]; weekdays?: number[]; everyOtherDay?: string }
@@ -12,7 +13,7 @@ export const weekdayName = (d: number, s: Strings) => new Date(Date.UTC(2026, 10
 export function describeRule(r: Rule, s: Strings) {
   if (r.kind === "asNeeded") return s.medAsNeededRule;
   if (r.kind === "interval") return s.everyNHours.replace("{n}", String(r.everyHours));
-  const times = r.times.join(", ");
+  const times = r.times.map((t) => formatClock(t, s)).join(", ");
   if (r.weekdays) return s.medOnDays.replace("{days}", r.weekdays.map((d) => weekdayName(d, s)).join(", ")).replace("{times}", times);
   if (r.everyOtherDay) return s.medEveryOtherDay.replace("{times}", times);
   return s.dailyAt.replace("{times}", times);

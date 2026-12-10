@@ -22,7 +22,7 @@ import { Icon } from "./Icon";
 import { TodayDoses } from "./TodayDoses";
 import { DoseCalendar } from "./DoseCalendar";
 import { confirmAsk, errorText, removeWithUndo, useHidden } from "./feedback";
-import { formatDate, formatTime } from "./format";
+import { formatClock, formatDate, formatTime } from "./format";
 import { splitTimes } from "./times";
 import { describeRule as describe } from "./medSchedule";
 import { draftFrom, newDraft, ScheduleEditor, scheduleFrom, type Draft } from "./ScheduleEditor";
@@ -202,7 +202,7 @@ function Detail({ id, s }: { id: Id<"medications">; s: Strings }) {
               <Text style={styles.small}>{s.medDosePerTime}</Text>
               {med.rule.times.map((time) => (
                 <View key={time} style={styles.inline}>
-                  <Text style={styles.label}>{time}</Text>
+                  <Text style={styles.label}>{formatClock(time, s)}</Text>
                   <TextInput
                     style={[styles.input, styles.flex]}
                     placeholder={draft.dose || s.dosePlaceholder}
@@ -234,7 +234,7 @@ function Detail({ id, s }: { id: Id<"medications">; s: Strings }) {
               {[med.genericName, med.form && s[`form_${med.form}`], med.prescriber && s.medPrescribedBy.replace("{who}", med.prescriber)].filter(Boolean).join(" · ")}
             </Text>
           )}
-          {med.timeDoses.length > 0 && <Text style={styles.small}>{med.timeDoses.map((t) => `${t.time}: ${t.dose}`).join(" · ")}</Text>}
+          {med.timeDoses.length > 0 && <Text style={styles.small}>{med.timeDoses.map((t) => `${formatClock(t.time, s)}: ${t.dose}`).join(" · ")}</Text>}
           {med.directions && <Text style={styles.line}>{med.directions}</Text>}
           {med.notes && <Text style={styles.small}>{med.notes}</Text>}
           <Tap onPress={startEdit} accessibilityRole="button">
