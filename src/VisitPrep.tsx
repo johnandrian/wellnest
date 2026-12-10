@@ -16,6 +16,7 @@ import { Enter, SwapIcon } from "./Motion";
 import { colors, radius, tint, TOUCH, ui, themed } from "./theme";
 import type { Strings } from "./i18n";
 import { errorText, showToast } from "./feedback";
+import { formatDate } from "./format";
 
 // Which condition extras go with which focus picked in account setup (src/Onboarding.tsx).
 const EXTRA_FOR = ["pain", "asthma", "seizures"] as const;
@@ -178,7 +179,6 @@ export function VisitPrep({ s, onAdd }: { s: Strings; onAdd: () => void }) {
 }
 
 type Since = NonNullable<FunctionReturnType<typeof api.questions.since>>;
-const day = (date: string, s: Strings) => new Date(`${date}T12:00:00`).toLocaleDateString(s.locale, { month: "short", day: "numeric" });
 
 // Checklist items the app can vouch for: the log kept up this week, the top three questions written, and a summary
 // made for this visit.
@@ -196,11 +196,11 @@ function SinceCard({ since, s }: { since: Since; s: Strings }) {
   return (
     <Enter style={styles.card} from={8}>
       <Text style={styles.sectionTitle} accessibilityRole="header">
-        {since.last ? s.prepSinceLast.replace("{date}", day(new Date(since.last.startsAt).toISOString().slice(0, 10), s)) : s.prepSinceDays.replace("{date}", day(since.from, s))}
+        {since.last && since.sinceLast ? s.prepSinceLast.replace("{date}", formatDate(since.last.startsAt, s)) : s.prepSinceDays.replace("{date}", formatDate(since.from, s))}
       </Text>
       <Fact icon="calendar-outline" text={s.prepLogged.replace("{n}", String(since.logged))} />
       {since.changes.length ? (
-        since.changes.map((c) => <Fact key={`${c.name}-${c.date}-${c.kind}`} icon="swap-horizontal" text={(c.kind === "started" ? s.prepStarted : s.prepDoseChanged).replace("{name}", c.name).replace("{date}", day(c.date, s))} />)
+        since.changes.map((c) => <Fact key={`${c.name}-${c.date}-${c.kind}`} icon="swap-horizontal" text={(c.kind === "started" ? s.prepStarted : s.prepDoseChanged).replace("{name}", c.name).replace("{date}", formatDate(c.date, s))} />)
       ) : (
         <Fact icon="swap-horizontal" text={s.prepNoChanges} />
       )}

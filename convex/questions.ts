@@ -30,8 +30,8 @@ const PROMPT = `You help a patient get ready for a medical appointment. From the
 - Never diagnose or suggest a treatment yourself. Don't repeat questions already in their own notes.
 - Reply with only a JSON array of strings.`;
 
-// The visit before this one that took place: with the same clinician when there's one, so a blood draw last week
-// isn't "the last visit" for a specialist seen a month ago.
+// The visit before this one that took place: with the same clinician when the appointment has one (none if they
+// haven't been seen before), so a blood draw last week isn't "the last visit" for a specialist.
 async function lastVisit(ctx: QueryCtx, visit: Doc<"visits">) {
   const done = (
     await ctx.db
@@ -40,7 +40,7 @@ async function lastVisit(ctx: QueryCtx, visit: Doc<"visits">) {
       .order("desc")
       .take(20)
   ).filter((r) => r.status === "done");
-  return (visit.clinicianId && done.find((r) => r.clinicianId === visit.clinicianId)) || done[0];
+  return visit.clinicianId ? done.find((r) => r.clinicianId === visit.clinicianId) : done[0];
 }
 
 // What the questions are written from. null when the visit isn't the user's or is over.
@@ -102,9 +102,14 @@ export const since = query({
     const user = await ctx.db.get(userId);
     const today = localToday(user, now);
     const last = await lastVisit(ctx, visit);
-    // Since the last visit, at most MAX_DAYS back, else the last DEFAULT_DAYS.
-    const from = shiftDate(today, -(last ? Math.min(MAX_DAYS, Math.max(1, Math.round((now - last.startsAt) / DAY_MS))) : DEFAULT_DAYS));
-    const input = await gatherInputs(ctx, userId, shiftDate(today, -(MAX_DAYS + 14)), today);
+    // From the local day of the last visit (at most MAX_DAYS back), else the last DEFAULT_DAYS; always at least the
+    // last two weeks, like the suggested questions. `sinceLast`: the window starts at that visit.
+    const lastDay = last ? localToday(user, last.startsAt) : null;
+    const floor = shiftDate(today, -MAX_DAYS);
+    const start = lastDay ? (lastDay < floor ? floor : lastDay) : shiftDate(today, -DEFAULT_DAYS);
+    const twoWeeks = shiftDate(today, -14);
+    const from = start < twoWeeks ? start : twoWeeks;
+    const input = await gatherInputs(ctx, userId, from, today, { doses: true });
     // Any check-in, symptom, or tracker entry counts as a day logged.
     const week = shiftDate(today, -6);
     const logged = new Set([...input.entries, ...input.trackers, ...input.daily].map((x) => x.date).filter((d) => d >= week)).size;
@@ -120,6 +125,7 @@ export const since = query({
     return {
       from,
       last: last ? { title: last.title, startsAt: last.startsAt } : null,
+      sinceLast: !!lastDay && from === lastDay,
       logged,
       changes: (await medChanges(ctx, userId, from)).map(({ name, kind, date }) => ({ name, kind, date })).sort((a, b) => (a.date < b.date ? 1 : -1)),
       use,
@@ -187,10 +193,14 @@ export const save = internalMutation({
     const mine = (visit.questions ?? []).filter((q) => visit.mine?.includes(q));
     const key = (q: string) => q.trim().toLowerCase();
     const suggested = questions.filter((q) => !mine.some((m) => key(m) === key(q)));
-    const before = new Set((visit.questions ?? []).filter((q) => !mine.includes(q)).map(key));
-    const changed = suggested.length !== before.size || suggested.some((q) => !before.has(key(q)));
-    const next = [...mine, ...suggested];
-    await ctx.db.patch(id, { questions: next, answers: undefined });
+    const next = [...mine, ...suggested].slice(0, MAX_LIST);
+    // Changed if anything differs, order included (the first 3 are the ones the dashboard shows).
+    const old = visit.questions ?? [];
+    const changed = next.length !== old.length || next.some((q, i) => key(q) !== key(old[i]));
+    // Answers stay with the questions that stay (the user's own, after a visit was reopened).
+    const said = new Map(old.map((q, i) => [q, visit.answers?.[i] ?? ""]));
+    const answers = next.map((q) => said.get(q) ?? "");
+    await ctx.db.patch(id, { questions: next, answers: answers.some(Boolean) ? answers : undefined });
     return { questions: next, changed };
   },
 });

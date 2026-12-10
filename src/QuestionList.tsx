@@ -76,6 +76,9 @@ export function AddQuestion({ id, s, run }: { id: Id<"visits">; s: Strings; run:
       <Tap style={[styles.addButton, !text.trim() && styles.off]} disabled={!text.trim()} onPress={submit} accessibilityRole="button" accessibilityLabel={s.questionAdd}>
         <Ionicons name="checkmark" size={18} color={colors.onPrimary} />
       </Tap>
+      <Tap style={styles.button} onPress={() => (setOpen(false), setText(""))} accessibilityRole="button" accessibilityLabel={s.cancel}>
+        <Ionicons name="close" size={18} color={colors.muted} />
+      </Tap>
     </View>
   );
 }

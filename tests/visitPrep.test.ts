@@ -46,6 +46,7 @@ describe("since your last visit", () => {
     const since = (await as.query(api.questions.since, { id: next, now: NOW }))!;
     expect(since.last).toEqual({ title: "Check-up", startsAt: NOW - 30 * DAY });
     expect(since.from).toBe(shiftDate(TODAY, -30));
+    expect(since.sinceLast).toBe(true);
     expect(since.logged).toBe(5);
     expect(since.changes).toEqual([{ name: "Methotrexate", kind: "started", date: shiftDate(TODAY, -20) }]);
     expect(since.use).toContainEqual({ name: "Ibuprofen", kind: "asNeeded", doses: 2, days: 2, of: 28 });
@@ -82,12 +83,13 @@ describe("your own questions", () => {
 
     // New suggestions replace the old ones; the user's own goes first.
     expect(await t.mutation(internal.questions.save, { id, questions: ["C?", "D?"] })).toEqual({ questions: ["Can I stop the ibuprofen?", "C?", "D?"], changed: true });
-    // The same again (in another order, or with the user's own among them): nothing changed.
-    expect(await t.mutation(internal.questions.save, { id, questions: ["D?", "c?", "can i stop the ibuprofen?"] })).toMatchObject({ changed: false });
+    // The same again (with the user's own among them): nothing changed. A new order is a change.
+    expect(await t.mutation(internal.questions.save, { id, questions: ["can i stop the ibuprofen?", "c?", "D?"] })).toMatchObject({ changed: false });
+    expect(await t.mutation(internal.questions.save, { id, questions: ["D?", "C?"] })).toMatchObject({ changed: true });
 
     // Removing it removes it from the user's own too.
     await as.mutation(api.questions.remove, { id, index: 0 });
-    expect(await get()).toMatchObject({ questions: ["D?", "c?"] });
+    expect(await get()).toMatchObject({ questions: ["D?", "C?"] });
     expect((await get())!.mine).toBeUndefined();
   });
 });
@@ -109,8 +111,28 @@ describe("after the visit", () => {
     expect(await get()).toMatchObject({ questions: ["B?", "C?"], answers: ["Yes, keep going.", ""] });
     const text = await t.query(internal.visits.textFor, { userId, from: NOW - 2 * DAY, to: NOW });
     expect(text).toContain("Asked: B? Answer: Yes, keep going.");
-    // Clearing the only answer leaves none.
+    // Reopened, with new suggestions: the user's own question keeps its answer.
+    await t.run((ctx) => ctx.db.patch(id, { status: "upcoming", mine: ["C?"] }));
+    await as.mutation(api.questions.answer, { id, index: 1, text: "Not yet." });
+    await t.mutation(internal.questions.save, { id, questions: ["D?"] });
+    expect(await get()).toMatchObject({ questions: ["C?", "D?"], answers: ["Not yet.", ""] });
     await as.mutation(api.questions.answer, { id, index: 0, text: "" });
+    // Clearing the only answer leaves none.
     expect((await get())!.answers).toBeUndefined();
+  });
+
+  test("a first visit with a clinician doesn't count someone else's visit as the last one, and covers at least two weeks", async () => {
+    vi.setSystemTime(NOW - 10 * DAY);
+    const t = setup();
+    const { as, userId } = await createAppUser(t);
+    const pt = (await as.mutation(api.visits.addTeamMember, { name: "Sam" })) as Id<"careTeam">;
+    vi.setSystemTime(NOW);
+    await t.run((ctx) => ctx.db.insert("visits", { userId, title: "Blood test", kind: "in_person", startsAt: NOW - DAY, status: "done" }));
+    const id = await t.run((ctx) => ctx.db.insert("visits", { userId, title: "Physical therapy", kind: "in_person", startsAt: NOW + DAY, status: "upcoming", clinicianId: pt }));
+    const since = (await as.query(api.questions.since, { id, now: NOW }))!;
+    expect(since).toMatchObject({ last: null, sinceLast: false, from: shiftDate(TODAY, -60) });
+    // Without a clinician the blood test is the last visit, but the window is still two weeks.
+    const other = await t.run((ctx) => ctx.db.insert("visits", { userId, title: "Check-up", kind: "phone", startsAt: NOW + DAY, status: "upcoming" }));
+    expect((await as.query(api.questions.since, { id: other, now: NOW }))!).toMatchObject({ last: { title: "Blood test" }, sinceLast: false, from: shiftDate(TODAY, -14) });
   });
 });

@@ -1,7 +1,7 @@
 // Appointments and care team (convex/visits.ts): upcoming and past visits with questions to ask beforehand and
 // notes afterwards (both saved as you type), their title, time, kind, and place editable, a shortcut to a visit summary
 // for each, and the people in your care with tap-to-call.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Linking, ScrollView, Text, TextInput, View } from "react-native";
 import { Tap } from "./Tap";
 import { useAction, useMutation, useQuery } from "convex/react";
@@ -386,10 +386,13 @@ export function VisitsPanel({ s, onPrepare, onOpen, openPrep = false }: { s: Str
   const [adding, setAdding] = useState(false);
   const [showPast, setShowPast] = useState(false);
   const [title, setTitle] = useState("");
-  // "Book the follow-up" from a past visit: the add form, with its title.
+  // "Book the follow-up" from a past visit: the add form, with its title, brought into view (it's under Upcoming,
+  // above the past visits).
+  const formRef = useRef<ComponentRef<typeof View>>(null);
   const followUp = (t: string) => {
     setTitle(t);
     setAdding(true);
+    setTimeout(() => (formRef.current as unknown as { scrollIntoView?: (o: object) => void } | null)?.scrollIntoView?.({ behavior: "smooth", block: "center" }), 50);
   };
   const [date, setDate] = useState(localDate());
   const [time, setTime] = useState("09:00");
@@ -442,7 +445,7 @@ export function VisitsPanel({ s, onPrepare, onOpen, openPrep = false }: { s: Str
       {data?.upcoming.map((item) => <VisitCard key={item._id} item={item} s={s} onPrepare={onPrepare} onOpen={onOpen} onFollowUp={() => followUp(item.title)} />)}
 
       {adding ? (
-        <View style={styles.form}>
+        <View style={styles.form} ref={formRef}>
           <TextInput style={styles.input} placeholder={s.visitsTitlePlaceholder} placeholderTextColor={colors.muted} value={title} onChangeText={setTitle} />
           <View style={styles.row}>
             <DateField value={date} onChange={setDate} label={s.visitsDate} s={s} />
