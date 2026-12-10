@@ -11,11 +11,11 @@ import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { Tap } from "./Tap";
 import { Icon } from "./Icon";
-import { QuestionList } from "./QuestionList";
+import { AddQuestion, QuestionList } from "./QuestionList";
 import { Enter, SwapIcon } from "./Motion";
 import { colors, radius, tint, TOUCH, ui, themed } from "./theme";
 import type { Strings } from "./i18n";
-import { errorText } from "./feedback";
+import { errorText, showToast } from "./feedback";
 
 // Which condition extras go with which focus picked in account setup (src/Onboarding.tsx).
 const EXTRA_FOR = ["pain", "asthma", "seizures"] as const;
@@ -136,16 +136,17 @@ export function VisitPrep({ s, onAdd }: { s: Strings; onAdd: () => void }) {
             <Text style={styles.small}>{new Date(visit.startsAt).toLocaleString(s.locale, { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}</Text>
             <Text style={[styles.sectionTitle, styles.gapTop]}>{s.guideQuestions}</Text>
             {visit.questions?.length ? (
-              <QuestionList id={id!} questions={visit.questions} s={s} run={(fn) => void run(fn)} />
+              <QuestionList id={id!} questions={visit.questions} mine={visit.mine} s={s} run={(fn) => void run(fn)} />
             ) : (
               <Text style={styles.small}>{s.guideQuestionsEmpty}</Text>
             )}
+            <AddQuestion id={id!} s={s} run={run} />
             <Tap
               style={styles.action}
               disabled={suggesting}
               onPress={() => {
                 setSuggesting(true);
-                void run(() => suggest({ id: id! })).finally(() => setSuggesting(false));
+                void run(() => suggest({ id: id! }).then((r) => showToast(r.changed ? s.visitQuestionsUpdated : s.visitNoNewQuestions))).finally(() => setSuggesting(false));
               }}
               accessibilityRole="button"
               accessibilityState={{ busy: suggesting }}

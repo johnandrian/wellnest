@@ -1,6 +1,7 @@
-// Visit prep from the user's own data: "Since your last visit" and the checklist items it ticks (convex/questions.ts).
+// Visit prep from the user's own data: "Since your last visit", the checklist items it ticks, and the user's own
+// questions next to the suggested ones (convex/questions.ts).
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api } from "../convex/_generated/api";
+import { api, internal } from "../convex/_generated/api";
 import { Id } from "../convex/_generated/dataModel";
 import { shiftDate } from "../convex/lib/insights";
 import { createAppUser, setEnv, setup } from "./helpers";
@@ -64,5 +65,29 @@ describe("since your last visit", () => {
     const b = await createAppUser(t);
     const id = await t.run((ctx) => ctx.db.insert("visits", { userId: a.userId, title: "Mine", kind: "phone", startsAt: NOW + DAY, status: "upcoming" }));
     expect(await b.as.query(api.questions.since, { id, now: NOW })).toBeNull();
+  });
+});
+
+describe("your own questions", () => {
+  test("added at the end, kept when new ones are suggested, and a repeat suggestion says nothing changed", async () => {
+    vi.setSystemTime(NOW);
+    const t = setup();
+    const { as, userId } = await createAppUser(t);
+    const id = await t.run((ctx) => ctx.db.insert("visits", { userId, title: "Check-up", kind: "in_person", startsAt: NOW + DAY, status: "upcoming", questions: ["A?", "B?"] }));
+    await as.mutation(api.questions.add, { id, text: "  Can I   stop the ibuprofen? " });
+    await expect(as.mutation(api.questions.add, { id, text: "can i stop the ibuprofen?" })).rejects.toThrow(/already/);
+    await expect(as.mutation(api.questions.add, { id, text: " " })).rejects.toThrow(/Write/);
+    const get = () => t.run((ctx) => ctx.db.get(id));
+    expect(await get()).toMatchObject({ questions: ["A?", "B?", "Can I stop the ibuprofen?"], mine: ["Can I stop the ibuprofen?"] });
+
+    // New suggestions replace the old ones; the user's own goes first.
+    expect(await t.mutation(internal.questions.save, { id, questions: ["C?", "D?"] })).toEqual({ questions: ["Can I stop the ibuprofen?", "C?", "D?"], changed: true });
+    // The same again (in another order, or with the user's own among them): nothing changed.
+    expect(await t.mutation(internal.questions.save, { id, questions: ["D?", "c?", "can i stop the ibuprofen?"] })).toMatchObject({ changed: false });
+
+    // Removing it removes it from the user's own too.
+    await as.mutation(api.questions.remove, { id, index: 0 });
+    expect(await get()).toMatchObject({ questions: ["D?", "c?"] });
+    expect((await get())!.mine).toBeUndefined();
   });
 });

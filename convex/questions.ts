@@ -21,6 +21,8 @@ const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 60;
 const MAX_DAYS = 120;
 export const MAX_QUESTIONS = 6;
+// The whole list, the user's own included.
+const MAX_LIST = 12;
 
 const PROMPT = `You help a patient get ready for a medical appointment. From their records since their last visit, write 3 to 6 short questions they could ask the clinician.
 - Each question must point at something specific in the records: a symptom that got worse or keeps coming back, a pattern, a medication change or side effect, a missed dose streak, a goal that isn't working.
@@ -67,6 +69,7 @@ export const context = internalQuery({
       `Appointment: ${visit.title} (${visit.kind.replace("_", " ")}${clinician ? ` with ${clinician}` : ""}) on ${new Date(visit.startsAt).toISOString().slice(0, 10)}.`,
       last ? `Last visit: ${last.title} on ${new Date(last.startsAt).toISOString().slice(0, 10)}${last.notes ? `. Their notes from it: ${last.notes}` : ""}.` : `Records from the last ${DEFAULT_DAYS} days.`,
       visit.prep && `Their own notes and questions for this visit (don't repeat these): ${visit.prep}`,
+      visit.mine?.length && `Questions they wrote themselves, which stay on the list (don't repeat these): ${visit.mine.join(" | ")}`,
       facts.length && `Health facts: ${facts.join("; ")}`,
       meds.length && `Medications: ${meds.map((m) => `${m.name}${m.dose ? ` ${m.dose}` : ""}${m.active ? "" : " (stopped)"}`).join("; ")}`,
       changes.length && `Medication changes: ${changes.map((c) => `${c.date} ${c.kind === "started" ? "started" : "dose changed"} ${c.name}${c.note ? ` (${c.note})` : ""}`).join("; ")}`,
@@ -137,7 +140,8 @@ export function parseQuestions(content: string | null): string[] {
   }
 }
 
-async function write(ctx: ActionCtx, id: Id<"visits">, userId?: Id<"users">): Promise<string[]> {
+// `changed`: false when the model came back with the same questions, so the app can say so instead of doing nothing.
+async function write(ctx: ActionCtx, id: Id<"visits">, userId?: Id<"users">): Promise<{ questions: string[]; changed: boolean }> {
   const c = await ctx.runQuery(internal.questions.context, { id, userId });
   if (!c) throw new Error("That appointment isn't coming up.");
   const { content } = await complete({
@@ -150,14 +154,13 @@ async function write(ctx: ActionCtx, id: Id<"visits">, userId?: Id<"users">): Pr
   });
   const questions = parseQuestions(content);
   if (!questions.length) throw new Error("Couldn't write questions this time. Please try again.");
-  await ctx.runMutation(internal.questions.save, { id, questions });
-  return questions;
+  return await ctx.runMutation(internal.questions.save, { id, questions });
 }
 
 // The Visits tab's "Suggest questions" button.
 export const suggest = action({
   args: { id: v.id("visits") },
-  handler: async (ctx, { id }): Promise<string[]> => {
+  handler: async (ctx, { id }): Promise<{ questions: string[]; changed: boolean }> => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not signed in");
     return write(ctx, id, userId);
@@ -172,10 +175,36 @@ export const writeForReminder = internalAction({
   },
 });
 
+// New suggestions replace the old ones; the user's own questions stay first, in their order.
 export const save = internalMutation({
   args: { id: v.id("visits"), questions: v.array(v.string()) },
   handler: async (ctx, { id, questions }) => {
-    if (await ctx.db.get(id)) await ctx.db.patch(id, { questions });
+    const visit = await ctx.db.get(id);
+    if (!visit) return { questions: [], changed: false };
+    const mine = (visit.questions ?? []).filter((q) => visit.mine?.includes(q));
+    const key = (q: string) => q.trim().toLowerCase();
+    const suggested = questions.filter((q) => !mine.some((m) => key(m) === key(q)));
+    const before = new Set((visit.questions ?? []).filter((q) => !mine.includes(q)).map(key));
+    const changed = suggested.length !== before.size || suggested.some((q) => !before.has(key(q)));
+    const next = [...mine, ...suggested];
+    await ctx.db.patch(id, { questions: next });
+    return { questions: next, changed };
+  },
+});
+
+// "Add my question": the user's own, at the end of the list, kept when new ones are suggested.
+export const add = mutation({
+  args: { id: v.id("visits"), text: v.string() },
+  handler: async (ctx, { id, text }) => {
+    const userId = await getAuthUserId(ctx);
+    const visit = await ctx.db.get(id);
+    if (!userId || !visit || visit.userId !== userId) throw new Error("Not found");
+    const q = text.trim().replace(/\s+/g, " ").slice(0, 300);
+    if (!q) throw new Error("Write the question first.");
+    const questions = visit.questions ?? [];
+    if (questions.some((x) => x.toLowerCase() === q.toLowerCase())) throw new Error("That question is already on the list.");
+    if (questions.length >= MAX_LIST) throw new Error(`Up to ${MAX_LIST} questions. Remove one first.`);
+    await ctx.db.patch(id, { questions: [...questions, q], mine: [...(visit.mine ?? []), q] });
   },
 });
 
@@ -186,8 +215,10 @@ export const remove = mutation({
     const userId = await getAuthUserId(ctx);
     const visit = await ctx.db.get(id);
     if (!userId || !visit || visit.userId !== userId) throw new Error("Not found");
+    const gone = visit.questions?.[index];
     const questions = (visit.questions ?? []).filter((_, i) => i !== index);
-    await ctx.db.patch(id, { questions: questions.length ? questions : undefined });
+    const mine = (visit.mine ?? []).filter((q) => q !== gone);
+    await ctx.db.patch(id, { questions: questions.length ? questions : undefined, mine: mine.length ? mine : undefined });
   },
 });
 

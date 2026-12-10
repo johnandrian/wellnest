@@ -249,7 +249,7 @@ describe("questions for an appointment", () => {
     await seedPainAndHumidity(t, userId);
     await t.run((ctx) => ctx.db.patch(userId, { language: "es" }));
     const id = await upcomingVisit(as);
-    expect(await as.action(api.questions.suggest, { id })).toHaveLength(2);
+    expect((await as.action(api.questions.suggest, { id })).questions).toHaveLength(2);
     const [system, user] = cortexCalls(calls)[0].body.messages;
     expect(system.content).toContain("Write them in Spanish.");
     expect(user.content).toContain("Appointment: Neurology follow-up (in person)");

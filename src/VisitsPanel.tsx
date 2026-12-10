@@ -14,7 +14,7 @@ import { localDate } from "./DailyCard";
 import { Enter, SwapIcon } from "./Motion";
 import { Icon } from "./Icon";
 import { SegmentTabs } from "./SegmentTabs";
-import { QuestionList } from "./QuestionList";
+import { AddQuestion, QuestionList } from "./QuestionList";
 import { confirmAsk, errorText, showToast } from "./feedback";
 import { formatDateTime } from "./format";
 import { DateField, TimeField, dayString, timeString } from "./DateTimeField";
@@ -153,15 +153,16 @@ function VisitCard({ item, s, onPrepare }: { item: Item; s: Strings; onPrepare: 
           {isVisit && item.status === "upcoming" && (
             <View style={styles.questions}>
               <Text style={styles.label}>{s.visitQuestions}</Text>
-              {!!item.questions?.length && <QuestionList id={id} questions={item.questions} s={s} run={(fn) => void run(fn)} />}
+              {!!item.questions?.length && <QuestionList id={id} questions={item.questions} mine={item.mine} s={s} run={(fn) => void run(fn)} />}
               {!!item.questions?.length && <Text style={styles.small}>{s.visitQuestionsNote}</Text>}
+              <AddQuestion id={id} s={s} run={run} />
               <Tap
                 style={styles.action}
                 disabled={suggesting}
                 onPress={() => {
                   setSuggesting(true);
                   setError(null);
-                  void run(() => suggest({ id })).finally(() => setSuggesting(false));
+                  void run(() => suggest({ id }).then((r) => showToast(r.changed ? s.visitQuestionsUpdated : s.visitNoNewQuestions))).finally(() => setSuggesting(false));
                 }}
                 accessibilityRole="button"
                 accessibilityState={{ busy: suggesting }}
