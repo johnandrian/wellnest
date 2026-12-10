@@ -283,7 +283,7 @@ function Detail({ id, s }: { id: Id<"medications">; s: Strings }) {
       {med.supply && !supplyDraft ? (
         <View style={styles.inline}>
           <Text style={[styles.line, med.daysLeft !== null && med.daysLeft <= med.supply.warnDays && styles.warn]}>
-            {s.medSupplyLine.replace("{left}", String(med.supply.left)).replace("{days}", String(med.daysLeft ?? "?"))}
+            {med.daysLeft === null ? s.medSupplyLeft.replace("{left}", String(med.supply.left)) : s.medSupplyLine.replace("{left}", String(med.supply.left)).replace("{days}", String(med.daysLeft))}
           </Text>
           <TextInput style={[styles.input, styles.short]} placeholder="+30" placeholderTextColor={colors.muted} value={refillAmount} onChangeText={setRefillAmount} keyboardType="numeric" />
           <Tap onPress={() => void run(async () => (await refill({ id, amount: Number(refillAmount) || undefined }), setRefillAmount("")))} accessibilityRole="button">

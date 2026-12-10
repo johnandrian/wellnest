@@ -7,8 +7,9 @@ export const schedule = v.union(
   v.object({ kind: v.literal("daily"), times: v.array(v.string()), weekdays: v.optional(v.array(v.number())), everyOtherDay: v.optional(v.string()) }),
   // Every N hours from the first dose.
   v.object({ kind: v.literal("interval"), everyHours: v.number(), firstAt: v.number() }),
-  // Only when needed: no reminders, logged with "Took one".
-  v.object({ kind: v.literal("asNeeded") }),
+  // Only when needed: no reminders, logged with "Took one". `minHours`: the least time between doses, `maxPerDay`: the
+  // most doses in any 24 hours, both from the label or the prescriber; the app warns before a dose that breaks either.
+  v.object({ kind: v.literal("asNeeded"), minHours: v.optional(v.number()), maxPerDay: v.optional(v.number()) }),
 );
 export type Schedule = Infer<typeof schedule>;
 // A schedule with due times (everything but as-needed).
@@ -34,7 +35,18 @@ export function normalizeTime(s: string): string | null {
 
 // Checks a schedule and returns it cleaned up (sorted, de-duplicated times), or an error for the user.
 export function checkSchedule(s: Schedule): { schedule: Schedule } | { error: string } {
-  if (s.kind === "asNeeded") return { schedule: { kind: "asNeeded" } };
+  if (s.kind === "asNeeded") {
+    const out: Schedule = { kind: "asNeeded" };
+    if (s.minHours !== undefined) {
+      if (!Number.isFinite(s.minHours) || s.minHours < 0.5 || s.minHours > 72) return { error: "Hours between doses: 0.5 to 72." };
+      out.minHours = Math.round(s.minHours * 2) / 2;
+    }
+    if (s.maxPerDay !== undefined) {
+      if (!Number.isInteger(s.maxPerDay) || s.maxPerDay < 1 || s.maxPerDay > 24) return { error: "Most doses a day: 1 to 24." };
+      out.maxPerDay = s.maxPerDay;
+    }
+    return { schedule: out };
+  }
   if (s.kind === "daily") {
     const times = [...new Set(s.times.map(normalizeTime))];
     if (!times.length || times.includes(null)) return { error: "Times must look like 08:00 or 20:30." };
@@ -139,7 +151,10 @@ export function localParts(at: number, timeZone: string, fallbackMin = 0) {
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function describeSchedule(s: Schedule): string {
-  if (s.kind === "asNeeded") return "as needed";
+  if (s.kind === "asNeeded") {
+    const limits = [s.minHours && `at least ${s.minHours} hours apart`, s.maxPerDay && `at most ${s.maxPerDay} in 24 hours`].filter(Boolean);
+    return limits.length ? `as needed (${limits.join(", ")})` : "as needed";
+  }
   if (s.kind === "daily") {
     const at = `at ${s.times.join(", ")}`;
     if (s.weekdays) return `on ${s.weekdays.map((d) => WEEKDAYS[d]).join(", ")} ${at}`;

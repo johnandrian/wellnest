@@ -16,26 +16,32 @@ export type Draft = {
   weekdays: number[];
   hours: string;
   first: string; // the next interval dose, "HH:MM"
+  minHours: string; // as needed: the least hours between doses ("" for no limit)
+  maxPerDay: string; // as needed: the most doses in 24 hours
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const clock = (at: number) => `${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}`;
 
 export function newDraft(): Draft {
-  return { mode: "daily", times: "08:00", days: "every", weekdays: [1, 2, 3, 4, 5], hours: "8", first: clock(Date.now() + 8 * 3_600_000) };
+  return { mode: "daily", times: "08:00", days: "every", weekdays: [1, 2, 3, 4, 5], hours: "8", first: clock(Date.now() + 8 * 3_600_000), minHours: "", maxPerDay: "" };
 }
 
 // The editor's state for a saved schedule; `nextAt` gives an interval its next dose.
 export function draftFrom(rule: Rule, nextAt: number | null): Draft {
   const d = newDraft();
-  if (rule.kind === "asNeeded") return { ...d, mode: "asNeeded" };
+  if (rule.kind === "asNeeded") return { ...d, mode: "asNeeded", minHours: rule.minHours ? String(rule.minHours) : "", maxPerDay: rule.maxPerDay ? String(rule.maxPerDay) : "" };
   if (rule.kind === "interval") return { ...d, mode: "interval", hours: String(rule.everyHours), first: nextAt ? clock(nextAt) : d.first };
   return { ...d, times: rule.times.join(", "), days: rule.weekdays ? "some" : rule.everyOtherDay ? "other" : "every", weekdays: rule.weekdays ?? d.weekdays };
 }
 
 // What the server takes (convex/lib/reminders.ts checks it). Every other day counts from today.
 export function scheduleFrom(d: Draft) {
-  if (d.mode === "asNeeded") return { kind: "asNeeded" as const };
+  if (d.mode === "asNeeded") {
+    const minHours = Number(d.minHours.replace(",", "."));
+    const maxPerDay = Number(d.maxPerDay);
+    return { kind: "asNeeded" as const, ...(d.minHours.trim() && { minHours }), ...(d.maxPerDay.trim() && { maxPerDay }) };
+  }
   if (d.mode === "interval") return { kind: "interval" as const, everyHours: Number(d.hours), firstAt: nextClock(d.first) };
   return {
     kind: "daily" as const,
@@ -116,7 +122,23 @@ export function ScheduleEditor({ value: d, onChange, s }: { value: Draft; onChan
           </View>
         </>
       )}
-      {d.mode === "asNeeded" && <Text style={styles.hint}>{s.medAsNeededHint}</Text>}
+      {d.mode === "asNeeded" && (
+        <>
+          <Text style={styles.hint}>{s.medAsNeededHint}</Text>
+          {(
+            [
+              ["minHours", s.prnMinHours],
+              ["maxPerDay", s.prnMaxPerDay],
+            ] as const
+          ).map(([key, label]) => (
+            <View key={key} style={styles.inline}>
+              <Text style={[styles.label, styles.grow]}>{label}</Text>
+              <TextInput style={styles.short} value={d[key]} onChangeText={(v) => set({ [key]: v })} keyboardType="numeric" placeholder="–" placeholderTextColor={colors.muted} accessibilityLabel={label} />
+            </View>
+          ))}
+          <Text style={styles.hint}>{s.prnLimitsHint}</Text>
+        </>
+      )}
     </View>
   );
 }
@@ -132,5 +154,6 @@ const styles = themed(() => ({
   label: { color: colors.text, fontSize: 14 },
   hint: { color: colors.muted, fontSize: 13 },
   inline: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  grow: { flex: 1 },
   short: { width: 64, textAlign: "center", color: colors.text, borderWidth: 1, borderColor: colors.inputBorder, backgroundColor: colors.surface, borderRadius: radius.md, paddingHorizontal: 10, paddingVertical: 8, fontSize: 15 },
 }));

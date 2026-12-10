@@ -3,7 +3,7 @@
 // eScript photo, and a month of doses for the calendar.
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
-import { internalMutation, mutation, MutationCtx, query } from "./_generated/server";
+import { internalMutation, mutation, MutationCtx, query, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
 import { daysLeft, medEventKind, medForm, statusOf, timeDose } from "./lib/meds";
@@ -12,6 +12,7 @@ import { clampSeverity } from "./lib/journal";
 import { lookupSoon } from "./drugs";
 
 const MAX_SIDE_EFFECTS = 200;
+const DAY_MS = 86_400_000;
 
 async function own(ctx: MutationCtx, id: Id<"medications">) {
   const userId = await getAuthUserId(ctx);
@@ -278,6 +279,44 @@ export const calendar = query({
     }
     for (const l of logs) day(l.dueAt)[l.status]++;
     return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+  },
+});
+
+// How a medication has been taken lately, for the line above its calendar (and visit prep). Scheduled: doses taken
+// out of those due in the last 30 days (a dose counts once it's 2 hours past due). As needed: how many doses, on how
+// many of the last 28 days.
+export const RATE_DAYS = 30;
+export const USE_DAYS = 28;
+const GRACE_MS = 2 * 3_600_000;
+export async function recentUse(ctx: QueryCtx, m: Doc<"medications">, now: number) {
+  if (!isTimed(m.schedule)) {
+    const logs = await ctx.db
+      .query("doseLogs")
+      .withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id).gte("dueAt", now - USE_DAYS * DAY_MS).lte("dueAt", now))
+      .take(1000);
+    const taken = logs.filter((l) => l.status === "taken");
+    const days = new Set(taken.map((l) => localParts(l.dueAt, m.timeZone, m.utcOffsetMin).date)).size;
+    return { kind: "asNeeded" as const, doses: taken.length, days, of: USE_DAYS };
+  }
+  const from = Math.max(m._creationTime, now - RATE_DAYS * DAY_MS);
+  const end = Math.min(now - GRACE_MS, m.stoppedAt ?? Infinity, m.pausedAt ?? Infinity);
+  const due = end > from ? dueTimes(m.schedule, from, end, m.timeZone, m.utcOffsetMin, 400) : [];
+  if (!due.length) return null;
+  const logs = await ctx.db
+    .query("doseLogs")
+    .withIndex("by_medication_and_due", (q) => q.eq("medicationId", m._id).gte("dueAt", due[0]).lte("dueAt", due.at(-1)!))
+    .take(1000);
+  const taken = logs.filter((l) => l.status === "taken").length;
+  return { kind: "scheduled" as const, taken: Math.min(taken, due.length), due: due.length, of: RATE_DAYS };
+}
+
+export const use = query({
+  args: { id: v.id("medications"), now: v.number() },
+  handler: async (ctx, { id, now }) => {
+    const userId = await getAuthUserId(ctx);
+    const m = userId ? await ctx.db.get(id) : null;
+    if (!m || m.userId !== userId) return null;
+    return await recentUse(ctx, m, now);
   },
 });
 
